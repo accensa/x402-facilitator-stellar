@@ -1220,7 +1220,9 @@ export async function createApp(
       items = await exactPacts.list(page);
     } catch (err) {
       console.error(`[/pactwright/exact-pacts] ${describeThrown(err)}`);
-      return reply.code(503).send({ error: 'store_unavailable', message: 'the pact record could not be read' });
+      return reply
+        .code(503)
+        .send({ error: 'store_unavailable', message: 'the pact record could not be read' });
     }
     const next = items.length === page.limit ? items[items.length - 1].cursor : null;
     return reply.send({ items, next });

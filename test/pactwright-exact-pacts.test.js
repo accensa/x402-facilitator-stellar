@@ -8,10 +8,22 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stubFacilitator, VALID_BODY, withApp } from './helpers/app.js';
-import { MemoryExactPactStore, exactPactRecord, pageQuery, MAX_TERMS_BYTES } from '../src/pactwright/exact-pacts.js';
+import {
+  MemoryExactPactStore,
+  exactPactRecord,
+  pageQuery,
+  MAX_TERMS_BYTES,
+} from '../src/pactwright/exact-pacts.js';
 
 const PACT = 'ab'.repeat(32);
-const pactBody = (pactwright = { pactId: PACT, nonce: '7', conditionHash: 'cd'.repeat(32), condition: { kind: 'http.ok' } }) => ({
+const pactBody = (
+  pactwright = {
+    pactId: PACT,
+    nonce: '7',
+    conditionHash: 'cd'.repeat(32),
+    condition: { kind: 'http.ok' },
+  },
+) => ({
   ...VALID_BODY,
   paymentRequirements: { ...VALID_BODY.paymentRequirements, extra: { pactwright } },
 });
@@ -21,15 +33,38 @@ const settling = (success = true) =>
     settle: async (_p, requirements) =>
       success
         ? { success: true, transaction: 'ef'.repeat(32), network: requirements.network, payer }
-        : { success: false, errorReason: 'insufficient_funds', transaction: '', network: requirements.network },
+        : {
+            success: false,
+            errorReason: 'insufficient_funds',
+            transaction: '',
+            network: requirements.network,
+          },
   });
 
 describe('exactPactRecord', () => {
   test('keeps what the seller said beside what was settled', () => {
-    const row = exactPactRecord(pactBody().paymentRequirements, { success: true, transaction: 'ef'.repeat(32), payer });
+    const row = exactPactRecord(pactBody().paymentRequirements, {
+      success: true,
+      transaction: 'ef'.repeat(32),
+      payer,
+    });
     assert.deepEqual(
-      { pactId: row.pactId, payer: row.payer, payTo: row.payTo, amount: row.amount, txHash: row.txHash, nonce: row.pactwright.nonce },
-      { pactId: PACT, payer, payTo: VALID_BODY.paymentRequirements.payTo, amount: '1000', txHash: 'ef'.repeat(32), nonce: '7' },
+      {
+        pactId: row.pactId,
+        payer: row.payer,
+        payTo: row.payTo,
+        amount: row.amount,
+        txHash: row.txHash,
+        nonce: row.pactwright.nonce,
+      },
+      {
+        pactId: PACT,
+        payer,
+        payTo: VALID_BODY.paymentRequirements.payTo,
+        amount: '1000',
+        txHash: 'ef'.repeat(32),
+        nonce: '7',
+      },
     );
   });
 
@@ -39,7 +74,13 @@ describe('exactPactRecord', () => {
     assert.equal(exactPactRecord(pactBody({ pactId: 'not-hex' }).paymentRequirements, ok), null);
     assert.equal(exactPactRecord(pactBody().paymentRequirements, { success: false }), null);
     assert.equal(exactPactRecord({ ...pactBody().paymentRequirements, scheme: 'pact' }, ok), null);
-    assert.equal(exactPactRecord(pactBody({ pactId: PACT, pad: 'x'.repeat(MAX_TERMS_BYTES) }).paymentRequirements, ok), null);
+    assert.equal(
+      exactPactRecord(
+        pactBody({ pactId: PACT, pad: 'x'.repeat(MAX_TERMS_BYTES) }).paymentRequirements,
+        ok,
+      ),
+      null,
+    );
   });
 
   test('pages: after and limit are checked', () => {
@@ -67,9 +108,12 @@ describe('POST /settle records a Pactwright pact', () => {
 
   test('a failed settlement and a payment without a pact id record nothing', async () => {
     const store = new MemoryExactPactStore();
-    await withApp({ facilitator: settling(false), extras: { exactPactStore: store } }, async app => {
-      await app.post('/settle', pactBody());
-    });
+    await withApp(
+      { facilitator: settling(false), extras: { exactPactStore: store } },
+      async app => {
+        await app.post('/settle', pactBody());
+      },
+    );
     await withApp({ facilitator: settling(), extras: { exactPactStore: store } }, async app => {
       await app.post('/settle', VALID_BODY);
       assert.deepEqual((await (await app.get('/pactwright/exact-pacts')).json()).items, []);
@@ -77,7 +121,14 @@ describe('POST /settle records a Pactwright pact', () => {
   });
 
   test('a store that fails never fails the settlement', async () => {
-    const broken = { record: async () => { throw new Error('disk full'); }, list: async () => { throw new Error('down'); } };
+    const broken = {
+      record: async () => {
+        throw new Error('disk full');
+      },
+      list: async () => {
+        throw new Error('down');
+      },
+    };
     const errors = [];
     const original = console.error;
     console.error = m => errors.push(String(m));
@@ -96,13 +147,28 @@ describe('POST /settle records a Pactwright pact', () => {
 
   test('pages through in order, and refuses a bad query', async () => {
     const store = new MemoryExactPactStore();
-    for (let i = 0; i < 3; i++) await store.record({ ...exactPactRecord(pactBody({ pactId: String(i).repeat(64) }).paymentRequirements, { success: true, transaction: 'ef'.repeat(32), payer }) });
+    for (let i = 0; i < 3; i++)
+      await store.record({
+        ...exactPactRecord(pactBody({ pactId: String(i).repeat(64) }).paymentRequirements, {
+          success: true,
+          transaction: 'ef'.repeat(32),
+          payer,
+        }),
+      });
     await withApp({ extras: { exactPactStore: store } }, async app => {
       const first = await (await app.get('/pactwright/exact-pacts?limit=2')).json();
-      assert.deepEqual(first.items.map(i => i.cursor), [1, 2]);
+      assert.deepEqual(
+        first.items.map(i => i.cursor),
+        [1, 2],
+      );
       assert.equal(first.next, 2);
-      const rest = await (await app.get(`/pactwright/exact-pacts?after=${first.next}&limit=2`)).json();
-      assert.deepEqual(rest.items.map(i => i.cursor), [3]);
+      const rest = await (
+        await app.get(`/pactwright/exact-pacts?after=${first.next}&limit=2`)
+      ).json();
+      assert.deepEqual(
+        rest.items.map(i => i.cursor),
+        [3],
+      );
       assert.equal(rest.next, null);
       assert.equal((await app.get('/pactwright/exact-pacts?limit=abc')).status, 400);
     });

@@ -22,7 +22,8 @@ export const MAX_PAGE = 200;
  * or no Pactwright pact id from the seller. Pure.
  */
 export function exactPactRecord(requirements, result) {
-  if (!requirements || requirements.scheme !== 'exact' || !result?.success || !result.transaction) return null;
+  if (!requirements || requirements.scheme !== 'exact' || !result?.success || !result.transaction)
+    return null;
   const terms = requirements.extra?.pactwright;
   if (!terms || typeof terms !== 'object') return null;
   const pactId = typeof terms.pactId === 'string' ? terms.pactId.toLowerCase() : '';
@@ -72,7 +73,16 @@ export class PostgresExactPactStore {
       `INSERT INTO pactwright_exact_pacts (pact_id, network, payer, pay_to, asset, amount, tx_hash, pactwright)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        ON CONFLICT (pact_id) DO NOTHING`,
-      [row.pactId, row.network, row.payer, row.payTo, row.asset, row.amount, row.txHash, JSON.stringify(row.pactwright)],
+      [
+        row.pactId,
+        row.network,
+        row.payer,
+        row.payTo,
+        row.asset,
+        row.amount,
+        row.txHash,
+        JSON.stringify(row.pactwright),
+      ],
     );
     return res.rowCount > 0;
   }
@@ -112,7 +122,9 @@ export function exactPactStoreFor(config, settlementStore) {
 export function pageQuery(query = {}) {
   const after = query.after === undefined ? 0 : Number(query.after);
   const limit = query.limit === undefined ? 100 : Number(query.limit);
-  if (!Number.isSafeInteger(after) || after < 0) return { error: 'after must be a whole number of 0 or more' };
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE) return { error: `limit must be from 1 to ${MAX_PAGE}` };
+  if (!Number.isSafeInteger(after) || after < 0)
+    return { error: 'after must be a whole number of 0 or more' };
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE)
+    return { error: `limit must be from 1 to ${MAX_PAGE}` };
   return { after, limit };
 }
