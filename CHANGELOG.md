@@ -13,6 +13,13 @@ pinned.
 
 ## [Unreleased]
 
+### Added
+
+- `GET /pactwright/exact-pacts`: a successful `exact` settlement whose requirement carries a Pactwright
+  pact id (`extra.pactwright.pactId`, set by the Pactwright seller) is recorded beside the payer, payee,
+  amount and transaction, and listed oldest first for indexers. Recording is best effort and never
+  affects the settlement; the facilitator neither validates nor derives the pact id (migration 008).
+
 ### Fixed
 
 - CRDT rate-limit stores retry database synchronization while degraded and recover
