@@ -13,12 +13,12 @@ pinned.
 
 ## [Unreleased]
 
-### Added
+### Security
 
-- `GET /pactwright/exact-pacts`: a successful `exact` settlement whose requirement carries a Pactwright
-  pact id (`extra.pactwright.pactId`, set by the Pactwright seller) is recorded beside the payer, payee,
-  amount and transaction, and listed oldest first for indexers. Recording is best effort and never
-  affects the settlement; the facilitator neither validates nor derives the pact id (migration 008).
+- Dependency advisories published since the last `main` build: `npm audit fix` (non-breaking updates in the
+  lockfile), and `ws` pinned to `^8.23.1` through `overrides`, which clears the five high advisories that
+  reached it through `viem` and `@x402/extensions` (memory exhaustion via unbounded pong responses). No
+  package moves a major version. Four moderate advisories remain, below the audit gate.
 
 ### Fixed
 
@@ -28,6 +28,11 @@ pinned.
   (#720, #721, #722).
 
 ### Added
+
+- `GET /pactwright/exact-pacts`: a successful `exact` settlement whose requirement carries a Pactwright
+  pact id (`extra.pactwright.pactId`, set by the Pactwright seller) is recorded beside the payer, payee,
+  amount and transaction, and listed oldest first for indexers. Recording is best effort and never
+  affects the settlement; the facilitator neither validates nor derives the pact id (migration 008).
 
 - The `pact` scheme for Pactwright escrow payments (`src/pact-scheme.js`,
   [`docs/scheme_pact_stellar.md`](docs/scheme_pact_stellar.md)): a buyer-signed
