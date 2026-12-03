@@ -457,6 +457,47 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /pactwright/exact-pacts:
+    get:
+      tags: [payments]
+      summary: Pactwright exact-refund pacts this facilitator settled, oldest first
+      description: |
+        One item per successful `exact` settlement whose requirement carried a
+        Pactwright pact id (`extra.pactwright.pactId`) from the seller. `pactwright`
+        is the seller's `extra.pactwright` as given: this facilitator neither
+        validates it nor derives the pact id. An indexer must check the id and
+        the transfer itself (Pactwright ADR-026). Open, like discovery reads:
+        the payments are on-chain and the condition is what the seller published.
+        Page with `after` set to the previous page's `next`.
+      security: []
+      parameters:
+        - name: after
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+      responses:
+        '200':
+          description: A page of pacts. `next` is null on the last page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExactPactPage'
+        '400':
+          description: '`after` or `limit` is not a valid number.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExactPactError'
+        '503':
+          description: The record could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExactPactError'
   /discovery/resources:
     post:
       tags: [discovery]
@@ -1294,6 +1335,34 @@ components:
                 type: string
 
   schemas:
+    ExactPact:
+      type: object
+      required: [cursor, pactId, network, payTo, asset, amount, txHash, pactwright, recordedAt]
+      properties:
+        cursor: { type: integer }
+        pactId: { type: string, pattern: '^[0-9a-f]{64}$' }
+        network: { type: string }
+        payer: { type: [string, 'null'] }
+        payTo: { type: string }
+        asset: { type: string }
+        amount: { type: string, description: Atomic units, as in the requirement. }
+        txHash: { type: string }
+        pactwright: { type: object, description: "The seller's extra.pactwright, as given." }
+        recordedAt: { type: string, format: date-time }
+    ExactPactPage:
+      type: object
+      required: [items, next]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ExactPact' }
+        next: { type: [integer, 'null'] }
+    ExactPactError:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string }
+        message: { type: string }
     AuthError:
       type: object
       required: [error, reason]

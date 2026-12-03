@@ -29,6 +29,11 @@ pinned.
 
 ### Added
 
+- `GET /pactwright/exact-pacts`: a successful `exact` settlement whose requirement carries a Pactwright
+  pact id (`extra.pactwright.pactId`, set by the Pactwright seller) is recorded beside the payer, payee,
+  amount and transaction, and listed oldest first for indexers. Recording is best effort and never
+  affects the settlement; the facilitator neither validates nor derives the pact id (migration 008).
+
 - The `pact` scheme for Pactwright escrow payments (`src/pact-scheme.js`,
   [`docs/scheme_pact_stellar.md`](docs/scheme_pact_stellar.md)): a buyer-signed
   `pact.open` is verified (configured contract, `seller == payTo`, `cap == amount`,

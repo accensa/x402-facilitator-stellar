@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { exactPactRecord, exactPactStoreFor, pageQuery } from './pactwright/exact-pacts.js';
 import compress from '@fastify/compress';
 import { validateForCatalog } from './catalog/validation.js';
 import {
@@ -223,6 +224,8 @@ export async function createApp(
     // network → current PactStellarScheme (or undefined); read per request so key refreshes apply.
     pactSchemeFor = () => undefined,
   } = extras;
+  // Pactwright exact-refund pacts (ADR-026): what the seller said, next to what was settled.
+  const exactPacts = extras.exactPactStore ?? exactPactStoreFor(config, settlementStore);
 
   // Observability collaborators.
   const logger = extras.logger ?? createRequestLog({ level: config.logLevel ?? 'info' });
@@ -907,6 +910,18 @@ export async function createApp(
 
                 await processCataloging(req, body, reply, 'settle');
 
+                // Best effort, like the side effects below: a failed record never touches the settlement.
+                const pactRow = exactPactRecord(body.paymentRequirements, result);
+                if (pactRow) {
+                  try {
+                    await exactPacts.record(pactRow);
+                  } catch (err) {
+                    console.error(
+                      `[/settle] Pactwright pact ${pactRow.pactId.slice(0, 8)} not recorded: ${describeThrown(err)}`,
+                    );
+                  }
+                }
+
                 // These are best-effort side effects on an already-settled,
                 // already-persisted transaction (#344): if the webhook enqueue
                 // or idempotency write throws, the settlement itself must
@@ -1195,6 +1210,24 @@ export async function createApp(
    * Addressed by (url, toolName) rather than an opaque id, because that pair is
    * the catalog's actual key — the same one `POST` and `DELETE` address.
    */
+  // Pactwright exact-refund pacts, oldest first, for indexers (ADR-026). Public: the payments are
+  // on-chain, and the condition is what the seller published in its own 402.
+  app.get('/pactwright/exact-pacts', { onRequest: cors('public') }, async (req, reply) => {
+    const page = pageQuery(req.query ?? {});
+    if (page.error) return reply.code(400).send({ error: 'invalid_query', message: page.error });
+    let items;
+    try {
+      items = await exactPacts.list(page);
+    } catch (err) {
+      console.error(`[/pactwright/exact-pacts] ${describeThrown(err)}`);
+      return reply
+        .code(503)
+        .send({ error: 'store_unavailable', message: 'the pact record could not be read' });
+    }
+    const next = items.length === page.limit ? items[items.length - 1].cursor : null;
+    return reply.send({ items, next });
+  });
+
   app.get('/discovery/resource', { onRequest: cors('public') }, async (req, reply) => {
     annotateSpan({ 'tenant.id': req.keyId ?? 'open', 'http.route': '/discovery/resource' });
     const checkCatalogRead = await rateLimiter.checkCatalogRead(req);

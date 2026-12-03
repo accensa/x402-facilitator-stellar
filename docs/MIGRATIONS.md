@@ -58,6 +58,7 @@ migrations/
   005_sample_contract_drop_access_tier.js
   006_catalog_resources.js
   007_dead_letters.js
+  008_pactwright_exact_pacts.js
   20260826000000_your_change.js       # example only — pick your own UTC timestamp
 ```
 
