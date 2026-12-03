@@ -13,6 +13,13 @@ pinned.
 
 ## [Unreleased]
 
+### Security
+
+- Dependency advisories published since the last `main` build: `npm audit fix` (non-breaking updates in the
+  lockfile), and `ws` pinned to `^8.23.1` through `overrides`, which clears the five high advisories that
+  reached it through `viem` and `@x402/extensions` (memory exhaustion via unbounded pong responses). No
+  package moves a major version. Four moderate advisories remain, below the audit gate.
+
 ### Fixed
 
 - CRDT rate-limit stores retry database synchronization while degraded and recover
