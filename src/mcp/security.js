@@ -5,86 +5,55 @@
  * and limit blast radius of malicious tool inputs.
  */
 import { Worker, isMainThread } from 'node:worker_threads';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { McpInputError } from './sanitize.js';
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_PAYLOAD_SIZE = 1024 * 1024; // 1MB
+const DEFAULT_REGISTRY = fileURLToPath(new URL('./sandbox-handlers.js', import.meta.url));
 
 /**
- * Executes a tool handler inside a worker thread with timeout and resource limits.
+ * Executes a registered tool handler inside a worker thread with timeout and
+ * resource limits.
  *
- * @param {Function} handler - the tool handler function to execute
+ * The handler is named, not passed as code. The worker loads `registryPath`
+ * and calls the function exported under that name, so nothing is evaluated.
+ *
+ * @param {string} handlerName - name of a handler exported by the registry module
  * @param {object} params - parameters to pass to the handler
  * @param {object} [options]
  * @param {number} [options.timeoutMs=30000] - execution timeout in milliseconds
  * @param {number} [options.maxPayloadSize=1048576] - max result payload size in bytes
+ * @param {string} [options.registryPath] - registry module that exports `handlers`
  * @returns {Promise<object>} result from the handler
- * @throws {McpInputError} if execution fails, times out, or exceeds limits
+ * @throws {McpInputError} if the handler is unknown, fails, times out, or exceeds limits
  */
-export async function executeInSandbox(handler, params, options = {}) {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, maxPayloadSize = MAX_PAYLOAD_SIZE } = options;
-
-  if (isMainThread) {
-    return executeInWorker(handler, params, { timeoutMs, maxPayloadSize });
+export async function executeInSandbox(handlerName, params, options = {}) {
+  if (typeof handlerName !== 'string' || handlerName.length === 0) {
+    throw new McpInputError('sandbox handler name is required', { field: 'handler' });
   }
 
-  // If already in a worker, execute directly (for nested calls or testing)
-  return executeDirectly(handler, params, { timeoutMs, maxPayloadSize });
+  const {
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    maxPayloadSize = MAX_PAYLOAD_SIZE,
+    registryPath = DEFAULT_REGISTRY,
+  } = options;
+
+  // If already in a worker, execute directly (for nested calls or testing).
+  if (!isMainThread) {
+    return executeDirectly(handlerName, params, { timeoutMs, maxPayloadSize, registryPath });
+  }
+
+  return executeInWorker(handlerName, params, { timeoutMs, maxPayloadSize, registryPath });
 }
 
 /**
- * Executes the handler in a separate worker thread.
+ * Executes the named handler in a separate worker thread.
  */
-function executeInWorker(handler, params, options) {
+function executeInWorker(handlerName, params, options) {
   return new Promise((resolve, reject) => {
-    const workerCode = `
-      const { parentPort, workerData } = require('node:worker_threads');
-      
-      (async () => {
-        try {
-          const { timeoutMs, maxPayloadSize } = workerData.options;
-          
-          const timeoutPromise = new Promise((_, reject) => {
-            setTimeout(() => reject(new Error('execution_timeout')), timeoutMs);
-          });
-          
-          const execPromise = (async () => {
-            const handlerCode = workerData.handlerCode;
-            const handlerParams = workerData.params;
-            
-            let handlerFn;
-            try {
-              handlerFn = new Function('return ' + handlerCode)();
-            } catch (err) {
-              parentPort.postMessage({ error: 'handler_deserialization_failed', message: err.message });
-              return;
-            }
-            
-            const result = await handlerFn(handlerParams);
-            const serialized = JSON.stringify(result);
-            if (serialized && serialized.length > maxPayloadSize) {
-              throw new Error('payload_too_large');
-            }
-            return result;
-          })();
-          
-          const result = await Promise.race([execPromise, timeoutPromise]);
-          parentPort.postMessage({ result });
-        } catch (err) {
-          parentPort.postMessage({ error: err.name, message: err.message });
-        }
-      })();
-    `;
-
-    const handlerCode = handler.toString();
-
-    if (handlerCode.length > 50000) {
-      throw new McpInputError('handler too large for sandbox execution');
-    }
-
-    const worker = new Worker(workerCode, {
-      eval: true,
-      workerData: { handlerCode, params, options },
+    const worker = new Worker(new URL('./sandbox-worker.js', import.meta.url), {
+      workerData: { handlerName, params, options },
       resourceLimits: {
         maxOldGenerationSizeMb: 128,
         maxYoungGenerationSizeMb: 64,
@@ -112,6 +81,8 @@ function executeInWorker(handler, params, options) {
           reject(new McpInputError('tool execution timed out', { field: 'timeout' }));
         } else if (msg.error === 'payload_too_large') {
           reject(new McpInputError('tool result exceeds maximum size', { field: 'payload_size' }));
+        } else if (msg.error === 'handler_not_registered') {
+          reject(new McpInputError(msg.message, { field: 'handler' }));
         } else {
           reject(
             new McpInputError(`tool execution failed: ${msg.message}`, { field: 'execution' }),
@@ -141,10 +112,24 @@ function executeInWorker(handler, params, options) {
 }
 
 /**
- * Executes the handler directly with timeout enforcement (for testing or when already in worker).
+ * Looks the handler up in the registry module and returns it.
  */
-async function executeDirectly(handler, params, options) {
-  const { timeoutMs, maxPayloadSize } = options;
+async function loadHandler(handlerName, registryPath) {
+  const { handlers } = await import(pathToFileURL(registryPath).href);
+  const handler = handlers?.[handlerName];
+  if (typeof handler !== 'function') {
+    throw new McpInputError(`no sandbox handler named '${handlerName}'`, { field: 'handler' });
+  }
+  return handler;
+}
+
+/**
+ * Executes the named handler directly with timeout enforcement (for testing or
+ * when already inside a worker).
+ */
+async function executeDirectly(handlerName, params, options) {
+  const { timeoutMs, maxPayloadSize, registryPath } = options;
+  const handler = await loadHandler(handlerName, registryPath);
 
   const timeoutPromise = new Promise((_, reject) => {
     const timer = setTimeout(() => reject(new Error('execution_timeout')), timeoutMs);
@@ -229,11 +214,11 @@ export const DEFAULT_SANDBOX_CONFIG = {
 /**
  * Creates a sandboxed tool wrapper with injection validation and timeout.
  *
- * @param {Function} handler - the tool handler
+ * @param {string} handlerName - name of a handler in the sandbox registry
  * @param {object} [config] - sandbox configuration
  * @returns {Function} wrapped handler
  */
-export function createSandboxedTool(handler, config = {}) {
+export function createSandboxedTool(handlerName, config = {}) {
   const sandboxConfig = { ...DEFAULT_SANDBOX_CONFIG, ...config };
 
   return async params => {
@@ -241,9 +226,10 @@ export function createSandboxedTool(handler, config = {}) {
       validateObjectAgainstInjection(params);
     }
 
-    const result = await executeInSandbox(handler, params, {
+    const result = await executeInSandbox(handlerName, params, {
       timeoutMs: sandboxConfig.timeoutMs,
       maxPayloadSize: sandboxConfig.maxPayloadSize,
+      registryPath: sandboxConfig.registryPath,
     });
 
     if (sandboxConfig.validateOutput) {
