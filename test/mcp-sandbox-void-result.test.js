@@ -85,10 +85,14 @@ describe('sandbox execution with undefined handler results (#767)', () => {
   });
 
   test('worker mode: a valid result just under the limit is accepted', async () => {
-    const result = await executeInSandbox('justUnder', {}, {
-      registryPath,
-      maxPayloadSize: 1000,
-    });
+    const result = await executeInSandbox(
+      'justUnder',
+      {},
+      {
+        registryPath,
+        maxPayloadSize: 1000,
+      },
+    );
     assert.equal(result.data.length, 100);
   });
 
