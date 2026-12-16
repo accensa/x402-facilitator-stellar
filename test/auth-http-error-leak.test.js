@@ -192,6 +192,8 @@ describe('JWT error message redaction (#666)', () => {
         ...testConfig({ apiKeys: [] }),
         jwt: {
           jwksUri: unreachableJwksUri,
+          issuer: JWT_ISSUER,
+          audience: JWT_AUDIENCE,
         },
       },
     });
@@ -222,6 +224,8 @@ describe('JWT error message redaction (#666)', () => {
         ...testConfig({ apiKeys: [API_KEY] }),
         jwt: {
           jwksUri,
+          issuer: JWT_ISSUER,
+          audience: JWT_AUDIENCE,
         },
       },
     });
