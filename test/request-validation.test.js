@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validatePaymentBody } from '../src/request-validation.js';
+import { validatePaymentBody, validatePaymentFields } from '../src/request-validation.js';
 
 const config = { networks: ['stellar:testnet'] };
 
@@ -100,4 +100,92 @@ test('does not inspect paymentPayload.payload at all', () => {
   );
   assert.equal(result.valid, true);
   assert.deepEqual(result.paymentPayload.payload, payload.payload);
+});
+
+test('accepts paymentPayload that omits scheme and/or network (#870)', () => {
+  const { scheme: _s, network: _n, ...minimalPayload } = VALID_PAYLOAD;
+  const bothOmitted = validatePaymentBody(
+    { paymentPayload: minimalPayload, paymentRequirements: VALID_REQUIREMENTS },
+    config,
+  );
+  assert.equal(bothOmitted.valid, true);
+
+  const schemeOnly = validatePaymentFields({
+    paymentPayload: { ...minimalPayload, scheme: 'exact' },
+    paymentRequirements: VALID_REQUIREMENTS,
+  });
+  assert.equal(schemeOnly.valid, true);
+
+  const networkOnly = validatePaymentFields({
+    paymentPayload: { ...minimalPayload, network: 'stellar:testnet' },
+    paymentRequirements: VALID_REQUIREMENTS,
+  });
+  assert.equal(networkOnly.valid, true);
+});
+
+test('rejects paymentPayload.network mismatch in both directions with one reason code (#870)', () => {
+  const dualConfig = { networks: ['stellar:testnet', 'stellar:pubnet'] };
+
+  // Requirement names testnet, payload names pubnet
+  const testnetReqPubnetPayload = validatePaymentBody(
+    {
+      paymentPayload: { ...VALID_PAYLOAD, network: 'stellar:pubnet' },
+      paymentRequirements: { ...VALID_REQUIREMENTS, network: 'stellar:testnet' },
+    },
+    dualConfig,
+  );
+  assert.equal(testnetReqPubnetPayload.valid, false);
+  assert.equal(testnetReqPubnetPayload.field, 'paymentPayload.network');
+  assert.equal(testnetReqPubnetPayload.reason, 'payload_requirements_mismatch');
+  assert.match(testnetReqPubnetPayload.message, /paymentPayload\.network/);
+
+  // Requirement names pubnet, payload names testnet
+  const pubnetReqTestnetPayload = validatePaymentBody(
+    {
+      paymentPayload: { ...VALID_PAYLOAD, network: 'stellar:testnet' },
+      paymentRequirements: { ...VALID_REQUIREMENTS, network: 'stellar:pubnet' },
+    },
+    dualConfig,
+  );
+  assert.equal(pubnetReqTestnetPayload.valid, false);
+  assert.equal(pubnetReqTestnetPayload.field, 'paymentPayload.network');
+  assert.equal(pubnetReqTestnetPayload.reason, 'payload_requirements_mismatch');
+  assert.match(pubnetReqTestnetPayload.message, /paymentPayload\.network/);
+
+  // validatePaymentFields also catches the mismatch directly
+  const direct = validatePaymentFields({
+    paymentPayload: { ...VALID_PAYLOAD, network: 'stellar:pubnet' },
+    paymentRequirements: { ...VALID_REQUIREMENTS, network: 'stellar:testnet' },
+  });
+  assert.equal(direct.valid, false);
+  assert.equal(direct.field, 'paymentPayload.network');
+  assert.equal(direct.reason, 'payload_requirements_mismatch');
+});
+
+test('rejects paymentPayload.scheme mismatch in both directions with the same reason code (#870)', () => {
+  // Requirement names exact, payload names pact
+  const exactReqPactPayload = validatePaymentBody(
+    {
+      paymentPayload: { ...VALID_PAYLOAD, scheme: 'pact' },
+      paymentRequirements: { ...VALID_REQUIREMENTS, scheme: 'exact' },
+    },
+    config,
+  );
+  assert.equal(exactReqPactPayload.valid, false);
+  assert.equal(exactReqPactPayload.field, 'paymentPayload.scheme');
+  assert.equal(exactReqPactPayload.reason, 'payload_requirements_mismatch');
+  assert.match(exactReqPactPayload.message, /paymentPayload\.scheme/);
+
+  // Requirement names pact, payload names exact
+  const pactReqExactPayload = validatePaymentBody(
+    {
+      paymentPayload: { ...VALID_PAYLOAD, scheme: 'exact' },
+      paymentRequirements: { ...VALID_REQUIREMENTS, scheme: 'pact' },
+    },
+    config,
+  );
+  assert.equal(pactReqExactPayload.valid, false);
+  assert.equal(pactReqExactPayload.field, 'paymentPayload.scheme');
+  assert.equal(pactReqExactPayload.reason, 'payload_requirements_mismatch');
+  assert.match(pactReqExactPayload.message, /paymentPayload\.scheme/);
 });

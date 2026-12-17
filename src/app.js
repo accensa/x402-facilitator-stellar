@@ -1148,7 +1148,7 @@ export async function createApp(
       attachValidation: true,
     },
     async (req, reply) => {
-      const body = readDiscoveryBody(req, reply);
+      const body = readDiscoveryBody(req, reply, config);
       if (!body) return reply;
 
       const checkCatalog = await rateLimiter.checkCatalog(req);

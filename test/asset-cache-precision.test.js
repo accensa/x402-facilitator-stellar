@@ -11,7 +11,8 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAssetDecimalsCache } from '../src/asset-cache.js';
+import { Address, xdr } from '@stellar/stellar-sdk';
+import { buildDecimalsSimulationTx, createAssetDecimalsCache } from '../src/asset-cache.js';
 
 const cache = createAssetDecimalsCache({ preloaded: new Map([['native', 7]]) });
 const { fromBaseUnits } = cache;
@@ -162,5 +163,66 @@ describe('fromBaseUnits: round trips through toBaseUnits', () => {
       const baseUnits = await cache.toBaseUnits(amount, 'native');
       assert.equal(fromBaseUnits(baseUnits, 7), amount, `${amount} must round-trip exactly`);
     }
+  });
+});
+
+describe('buildDecimalsSimulationTx and SEP-41 RPC caching (#874)', () => {
+  const TEST_CONTRACT_ID = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
+
+  test('buildDecimalsSimulationTx produces a valid XDR envelope targeting the StrKey contract', async () => {
+    const encoded = await buildDecimalsSimulationTx(TEST_CONTRACT_ID);
+    const envelope = xdr.TransactionEnvelope.fromXDR(encoded, 'base64');
+    const ops = envelope.v1().tx().operations();
+    assert.equal(ops.length, 1);
+
+    const invokeOp = ops[0].body().invokeHostFunctionOp();
+    const invokeContract = invokeOp.hostFunction().invokeContract();
+    const decodedAddress = Address.fromScAddress(invokeContract.contractAddress()).toString();
+    assert.equal(decodedAddress, TEST_CONTRACT_ID);
+    assert.equal(invokeContract.functionName().toString('utf8'), 'decimals');
+    assert.equal(invokeContract.args().length, 0);
+  });
+
+  test('getDecimals fetches via stub RPC with a decodable simulation tx and caches the result', async () => {
+    const rpcRequests = [];
+    const assetCache = createAssetDecimalsCache({
+      rpcUrl: 'https://rpc.stub.local',
+      rpcCall: async (url, body) => {
+        rpcRequests.push({ url, body });
+        return {
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            results: [{ xdr: xdr.ScVal.scvU32(6).toXDR('base64') }],
+          },
+        };
+      },
+    });
+
+    const first = await assetCache.getDecimals(TEST_CONTRACT_ID);
+    assert.equal(first, 6);
+    assert.equal(rpcRequests.length, 1);
+    assert.equal(rpcRequests[0].body.method, 'simulateTransaction');
+
+    // Verify the simulation transaction sent to RPC decodes cleanly to TEST_CONTRACT_ID.
+    const txXdr = rpcRequests[0].body.params.transaction;
+    const envelope = xdr.TransactionEnvelope.fromXDR(txXdr, 'base64');
+    const invokeContract = envelope
+      .v1()
+      .tx()
+      .operations()[0]
+      .body()
+      .invokeHostFunctionOp()
+      .hostFunction()
+      .invokeContract();
+    assert.equal(
+      Address.fromScAddress(invokeContract.contractAddress()).toString(),
+      TEST_CONTRACT_ID,
+    );
+
+    // Second call must hit the cache and not invoke RPC again.
+    const second = await assetCache.getDecimals(TEST_CONTRACT_ID);
+    assert.equal(second, 6);
+    assert.equal(rpcRequests.length, 1);
   });
 });
