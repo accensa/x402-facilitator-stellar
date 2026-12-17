@@ -4,7 +4,7 @@ import { createAuditLogger } from '../src/audit.js';
 import { createAssetDecimalsCache } from '../src/asset-cache.js';
 import { createApp, createRateLimiterHealthCheck } from '../src/app.js';
 import { MemoryCatalogStore } from '../src/catalog/memory.js';
-import { testConfig, stubFacilitator, stubRateLimiter, serve } from './helpers/app.js';
+import { testConfig, stubFacilitator, stubRateLimiter } from './helpers/app.js';
 
 describe('createRateLimiterHealthCheck (#962)', () => {
   test('returns a check function that reports failures as {ok:false,error}', async () => {
@@ -39,8 +39,14 @@ describe('createAssetDecimalsCache (#964)', () => {
   test('serves preloaded decimals, normalizes native aliases and rejects invalid asset IDs', async () => {
     let calls = 0;
     const cache = createAssetDecimalsCache({
-      preloaded: new Map([['native', 7], ['USD', 2]]),
-      rpcCall: async () => { calls++; throw new Error('must not be called'); },
+      preloaded: new Map([
+        ['native', 7],
+        ['USD', 2],
+      ]),
+      rpcCall: async () => {
+        calls++;
+        throw new Error('must not be called');
+      },
     });
     assert.equal(await cache.getDecimals('native'), 7);
     assert.equal(await cache.getDecimals('XLM'), 7);
@@ -63,7 +69,12 @@ describe('createAuditLogger (#965)', () => {
   test('writes JSON lines with channel audit and deep-redacts secret-shaped fields without mutating input', () => {
     const lines = [];
     const audit = createAuditLogger({ write: line => lines.push(line) });
-    const nested = { actor: 'ADMIN', paymentPayload: { secret: 'x' }, token: 'abc', inner: { authorization: 'Bearer y', safe: 'keep' } };
+    const nested = {
+      actor: 'ADMIN',
+      paymentPayload: { secret: 'x' },
+      token: 'abc',
+      inner: { authorization: 'Bearer y', safe: 'keep' },
+    };
     audit('settlement', nested);
     const record = JSON.parse(lines[0]);
     assert.equal(record.channel, 'audit');
