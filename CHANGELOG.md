@@ -15,6 +15,9 @@ pinned.
 
 ### Security
 
+- `createJwtVerifier` and `createAuthMiddlewareWithJwt` now require non-empty `issuer` and `audience`
+  claims and refuse to start a JWT verifier without them, preventing tokens minted for another issuer
+  or audience at the same JWKS from authenticating against payment routes (#914).
 - Dependency advisories published since the last `main` build: `npm audit fix` (non-breaking updates in the
   lockfile), and `ws` pinned to `^8.23.1` through `overrides`, which clears the five high advisories that
   reached it through `viem` and `@x402/extensions` (memory exhaustion via unbounded pong responses). No

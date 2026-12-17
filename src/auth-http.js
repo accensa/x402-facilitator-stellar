@@ -43,8 +43,23 @@ const jwksCache = new JwksCache();
 /** Map of jwksUri => in-flight Promise<JwksSet> */
 const jwksInFlight = new Map();
 
+function hasNonEmptyClaim(value) {
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) {
+    return value.length > 0 && value.every(v => typeof v === 'string' && v.trim().length > 0);
+  }
+  return false;
+}
+
 export function createJwtVerifier(jwksUri, options = {}) {
   const { issuer = null, audience = null, clockTolerance = 30, requiredScopes = [] } = options;
+
+  if (!hasNonEmptyClaim(issuer)) {
+    throw new Error('JWT verifier requires a non-empty issuer');
+  }
+  if (!hasNonEmptyClaim(audience)) {
+    throw new Error('JWT verifier requires a non-empty audience');
+  }
 
   async function verifyToken(token) {
     let jwks = jwksCache.get(jwksUri);
@@ -84,9 +99,9 @@ export function createJwtVerifier(jwksUri, options = {}) {
 
     const verifyOptions = {
       clockTolerance,
+      issuer,
+      audience,
     };
-    if (issuer) verifyOptions.issuer = issuer;
-    if (audience) verifyOptions.audience = audience;
 
     const { payload } = await jwtVerify(token, jwks, verifyOptions);
     return payload;

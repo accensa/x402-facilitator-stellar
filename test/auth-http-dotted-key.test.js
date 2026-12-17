@@ -48,7 +48,11 @@ async function startJwksServer() {
 describe('JWT Bearer dispatch with a dotted configured key (#658)', () => {
   test('a configured API key containing a dot authenticates once a JWT verifier is present', async () => {
     const app = await serve({
-      config: authConfig([`admin:${DOTTED_KEY}`], { jwksUri: 'http://127.0.0.1:1/jwks.json' }),
+      config: authConfig([`admin:${DOTTED_KEY}`], {
+        jwksUri: 'http://127.0.0.1:1/jwks.json',
+        issuer: JWT_ISSUER,
+        audience: JWT_AUDIENCE,
+      }),
     });
     try {
       const res = await app.post('/verify', VALID_BODY, { authorization: `Bearer ${DOTTED_KEY}` });
@@ -82,7 +86,11 @@ describe('JWT Bearer dispatch with a dotted configured key (#658)', () => {
 
   test('an unconfigured dotted secret is still rejected with 401', async () => {
     const app = await serve({
-      config: authConfig([`admin:${DOTTED_KEY}`], { jwksUri: 'http://127.0.0.1:1/jwks.json' }),
+      config: authConfig([`admin:${DOTTED_KEY}`], {
+        jwksUri: 'http://127.0.0.1:1/jwks.json',
+        issuer: JWT_ISSUER,
+        audience: JWT_AUDIENCE,
+      }),
     });
     try {
       const res = await app.post('/verify', VALID_BODY, {

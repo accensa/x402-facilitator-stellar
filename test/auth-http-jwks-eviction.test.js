@@ -81,11 +81,18 @@ test('the JWKS cache evicts the first of eleven issuers', async t => {
 
   const token = await new SignJWT({ scope: 'read' })
     .setProtectedHeader({ alg: 'EdDSA', kid: 'eviction-key' })
+    .setIssuer('https://issuer.invalid')
+    .setAudience('x402-facilitator')
     .setSubject('test-user')
     .setExpirationTime('5m')
     .sign(privateKey);
 
-  const verifiers = uris.map(uri => createJwtVerifier(uri));
+  const verifiers = uris.map(uri =>
+    createJwtVerifier(uri, {
+      issuer: 'https://issuer.invalid',
+      audience: 'x402-facilitator',
+    }),
+  );
 
   // Insert all eleven issuers in order. The eleventh insertion must evict the
   // first, which is the oldest entry in insertion order.
