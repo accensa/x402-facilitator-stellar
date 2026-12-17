@@ -99,7 +99,9 @@ export class MemoryCatalogStore extends CatalogStore {
    */
   _isExpired(entry) {
     if (!entry?.provisional) return false;
-    if (entry.expires_at == null) return true;
+    // A missing expiry is not an expired entry: older provisional listings may
+    // predate the TTL field, and hiding them silently also lets prune delete them.
+    if (entry.expires_at == null) return false;
     return Date.now() >= new Date(entry.expires_at).getTime();
   }
 

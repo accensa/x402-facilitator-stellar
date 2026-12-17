@@ -154,6 +154,10 @@ pinned.
 
 ### Fixed
 
+- Unchecked remote regions now start with an explicit `{ healthy: false, lastCheck: null }` status instead of an undefined object, and their first successful probe no longer emits a false `remote_recovered` event (#930).
+- A provisional catalog listing without `expires_at` is no longer treated as expired, so it stays visible and is not deleted by `pruneExpired`; listings past their expiry remain hidden and pruned (#928).
+- MCP `processBatch` now returns a `-32600` invalid-request frame for `null`, `undefined` or any non-array batch instead of throwing before validation (#931).
+- In hop-count `TRUST_PROXY` mode, a public TCP peer is treated as a direct client and its `X-Forwarded-For` is ignored; only loopback, link-local or private-network peers are counted as proxy hops (#934).
 - In `docs/AUDIT.md`, removed accidental duplicate `## Proposed Scope` heading, restoring valid markdown hierarchy and unambiguous anchor targets (#775).
 - In `eval/runner.js`, corrected nDCG@K calculation by truncating sorted ideal relevance scores to top-K (`actualScores.length`) so perfect top-K rankings against larger judgment sets yield nDCG = 1.0 without artificial IDCG denominator inflation (#774).
 - A pending idempotency claim now expires (#711): `MemoryIdempotencyStore.begin()`

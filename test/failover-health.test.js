@@ -22,6 +22,11 @@ describe('FailoverHealthChecker', () => {
     assert.equal(checker.localStatus, 'healthy');
     assert.equal(checker.getState().failoverActive, false);
     assert.equal(checker.getState().region, 'us-east-1');
+    assert.deepEqual(checker.getState().remoteRegions['eu-west-1'], {
+      healthy: false,
+      lastCheck: null,
+      priority: 2,
+    });
   });
 
   test('stays healthy after a single failure (below threshold)', () => {
@@ -151,7 +156,7 @@ describe('FailoverHealthChecker', () => {
 
     checker.reportLocalHealth(false); // degrade
 
-    // No remote checks done yet — all are "unknown" (potentially healthy).
+    // No remote checks done yet — all are unchecked (potentially healthy).
     assert.equal(checker.getState().preferredRegion, 'eu-west-1');
 
     // Mark eu-west-1 as unhealthy.
@@ -217,6 +222,25 @@ describe('FailoverHealthChecker', () => {
     const state = checker.getState();
     assert.equal(state.remoteRegions['eu-west-1'].healthy, true);
     assert.equal(state.remoteRegions['eu-west-1'].priority, 2);
+  });
+
+  test('an unchecked remote starts unhealthy and the first check does not emit recovery', async () => {
+    const events = [];
+    const checker = new FailoverHealthChecker({
+      region: 'us-east-1',
+      regions: [
+        { region: 'us-east-1', priority: 1 },
+        { region: 'eu-west-1', priority: 2, url: 'http://eu.example.com' },
+      ],
+      checkRemote: async () => true,
+      detectIntervalMs: 60_000,
+    });
+    checker.onStateChange(e => events.push(e));
+
+    assert.equal(checker.getState().remoteRegions['eu-west-1'].healthy, false);
+    await checker._check();
+    assert.equal(checker.getState().remoteRegions['eu-west-1'].healthy, true);
+    assert.deepEqual(events, [], 'the first successful check is not a recovery');
   });
 });
 
