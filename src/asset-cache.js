@@ -205,7 +205,10 @@ export function createAssetDecimalsCache({
     const clean = str.replace(/^-/, '');
     // A 0-decimal asset has no fractional part to slice; `slice(0, -0)` would
     // return '' and render as ".5", so whole units are formatted directly.
-    if (decimals <= 0) return /^0+$/.test(clean) ? '0' : `${sign}${clean}`;
+    if (decimals <= 0) {
+      const normalized = clean.replace(/^0+/, '');
+      return normalized === '' ? '0' : `${sign}${normalized}`;
+    }
     if (clean.length <= decimals) {
       // Every base unit is a fraction of one unit: pad to exactly `decimals`
       // digits, then drop the meaningless trailing zeros (#755). 5 stroops is

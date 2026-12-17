@@ -96,6 +96,20 @@ describe('fromBaseUnits: 0-decimal asset', () => {
       ['1000', '1000'],
     ]);
   });
+
+  test('drops leading zeros while preserving a single sign (#859)', () => {
+    conversions(0, [
+      ['0', '0'],
+      ['000', '0'],
+      ['-0', '0'],
+      ['-000', '0'],
+      ['007', '7'],
+      ['-007', '-7'],
+      ['0001000', '1000'],
+      ['-0001000', '-1000'],
+      ['42', '42'],
+    ]);
+  });
 });
 
 describe('fromBaseUnits: signs, boundaries and precision', () => {
