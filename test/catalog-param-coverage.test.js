@@ -9,6 +9,7 @@ describe('canonicalizeDiscoveryParams (#971)', () => {
       canonicalizeDiscoveryParams({ b: '2', a: 1, gone: undefined, nil: null, tags: ['z', 'a'] }),
       JSON.stringify({ a: '1', b: '2', tags: ['a', 'z'] }),
     );
+    assert.equal(canonicalizeDiscoveryParams({ b: 2, a: 1 }), '{"a":"1","b":"2"}');
     assert.equal(
       canonicalizeDiscoveryParams({ b: 2, a: 1 }),
       canonicalizeDiscoveryParams({ a: 1, b: 2 }),
@@ -26,6 +27,11 @@ describe('canonicalizeDiscoveryParams (#971)', () => {
 });
 
 describe('toEpochMillis (#976)', () => {
+  test('pins exact millisecond boundary and invalid inputs', () => {
+    assert.equal(toEpochMillis(null), null);
+    assert.equal(toEpochMillis('1970-01-01T00:00:00.001Z'), 1);
+    assert.equal(toEpochMillis('nope'), null);
+  });
   test('accepts Date, finite number and parseable strings', () => {
     assert.equal(
       toEpochMillis(new Date('2026-01-02T03:04:05Z')),
