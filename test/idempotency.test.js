@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryIdempotencyStore, PostgresIdempotencyStore } from '../src/idempotency.js';
+import {
+  InvalidIdempotencyKeyError,
+  MAX_IDEMPOTENCY_KEY_LENGTH,
+  MemoryIdempotencyStore,
+  PostgresIdempotencyStore,
+} from '../src/idempotency.js';
 import { serve, testConfig, stubFacilitator, stubCatalog, VALID_BODY } from './helpers/app.js';
 
 const RESPONSE = { success: true, transaction: 'abc123', network: 'stellar:testnet' };
@@ -220,4 +225,79 @@ test('postgres store: degrades to memory when the database is unreachable', asyn
   await store.complete('k-offline', 200, RESPONSE);
   const replay = await store.begin('k-offline');
   assert.equal(replay.replayed, true);
+});
+
+test('keyFor: enforces max length and printable ASCII shape (#865)', () => {
+  const store = new MemoryIdempotencyStore();
+
+  assert.equal(MAX_IDEMPOTENCY_KEY_LENGTH, 255);
+  const atLimit = 'a'.repeat(MAX_IDEMPOTENCY_KEY_LENGTH);
+  assert.equal(store.keyFor({ get: () => atLimit, body: {} }), atLimit);
+
+  const overLimit = 'a'.repeat(MAX_IDEMPOTENCY_KEY_LENGTH + 1);
+  assert.throws(
+    () => store.keyFor({ get: () => overLimit, body: {} }),
+    err => err instanceof InvalidIdempotencyKeyError && err.statusCode === 400,
+  );
+
+  const fourKb = 'k'.repeat(4096);
+  assert.throws(
+    () => store.keyFor({ get: () => fourKb, body: {} }),
+    err => err instanceof InvalidIdempotencyKeyError && err.code === 'invalid_idempotency_key',
+  );
+
+  for (const bad of ['   ', 'has space', 'bad\nkey', 'bad\rkey', 'bad\x00key', 'bad\x7fkey', 'café']) {
+    assert.throws(
+      () => store.keyFor({ get: () => bad, body: {} }),
+      InvalidIdempotencyKeyError,
+      `expected ${JSON.stringify(bad)} to be rejected`,
+    );
+  }
+});
+
+test('/settle rejects a 4 KB Idempotency-Key with 400 without touching or degrading Postgres (#865)', async () => {
+  const warnings = [];
+  let poolCalls = 0;
+  const store = new PostgresIdempotencyStore('postgres://unused', {
+    pool: {
+      connect: async () => {
+        poolCalls += 1;
+        throw new Error('btree index row size exceeds maximum 2704');
+      },
+      query: async () => {
+        poolCalls += 1;
+        throw new Error('btree index row size exceeds maximum 2704');
+      },
+    },
+    warn: msg => warnings.push(msg),
+  });
+  const facilitator = stubFacilitator();
+  const instance = await serve({
+    config: testConfig(),
+    facilitator,
+    catalog: stubCatalog(),
+    idempotency: store,
+  });
+  try {
+    const oversized = await instance.post('/settle', VALID_BODY, {
+      'idempotency-key': 'x'.repeat(4096),
+    });
+    assert.equal(oversized.status, 400);
+    const body = await oversized.json();
+    assert.equal(body.success, false);
+    assert.equal(body.errorReason, 'invalid_idempotency_key');
+    assert.equal(store.degraded, false);
+    assert.deepEqual(warnings, []);
+    assert.equal(poolCalls, 0);
+    assert.equal(facilitator.calls.filter(c => c.name === 'settle').length, 0);
+
+    const withSpace = await instance.post('/settle', VALID_BODY, {
+      'idempotency-key': 'bad key with spaces',
+    });
+    assert.equal(withSpace.status, 400);
+    assert.equal((await withSpace.json()).errorReason, 'invalid_idempotency_key');
+    assert.equal(poolCalls, 0);
+  } finally {
+    await instance.close();
+  }
 });

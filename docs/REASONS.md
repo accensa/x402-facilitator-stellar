@@ -13,9 +13,19 @@ Reasons are separated into **Local Transport Reasons** (emitted by this server) 
 | `missing_auth_header` | The Authorization header is missing from the request. | ❌ No | Include a valid API key |
 | `malformed_auth_header` | The Authorization header is malformed or invalid. | ❌ No | Fix header format (Bearer token) |
 | `invalid_api_key` | The provided API key is invalid or unauthorized. | ❌ No | Verify your API key |
+| `revoked_api_key` | The provided API key has been revoked. | ❌ No | Rotate to an active API key |
+| `expired_api_key` | The provided API key has expired. | ❌ No | Renew or replace your API key |
+| `invalid_token` | The provided bearer token is invalid. | ❌ No | Verify your bearer token |
+| `token_expired` | The provided bearer token has expired. | ❌ No | Obtain a fresh bearer token |
+| `insufficient_scope` | The authenticated caller does not have the required scope for this route. | ❌ No | Request credentials with the required scope |
 | `open_mode_usage_forbidden` | The /usage route requires an API key, but the server is running in open mode. | ❌ No | Run the facilitator in authenticated mode |
 | `rate_limited` | The caller has exceeded their request rate limit. | ✅ Yes | Wait for `Retry-After` seconds and retry |
+| `rate_limit_exceeded` | The caller has exceeded the request rate limit for the current window. | ✅ Yes | Wait for `Retry-After` seconds and retry |
+| `fee_ceiling_exceeded` | The caller has exceeded the maximum sponsored transaction fee ceiling for the current window. | ✅ Yes | Wait for the fee window to reset and retry |
+| `rate_limit_store_unavailable` | The rate limit backing store is temporarily unavailable and requests are failing closed. | ✅ Yes | Backoff and retry once the rate limit store recovers |
 | `catalog_rate_limited` | The caller has exceeded their cataloging rate limit. | ✅ Yes | Wait and retry |
+| `catalog_read_rate_limited` | The caller has exceeded their catalog read rate limit. | ✅ Yes | Wait for `Retry-After` seconds and retry |
+| `client_address_unresolved` | The client IP address could not be resolved for rate limiting. | ⚠️ Maybe | Check proxy and network configuration |
 | `catalog_partial` | The resource was cataloged, but some optional fields were dropped. | ❌ No | Check formatting of dropped fields |
 | `catalog_success` | The resource was successfully cataloged. | - | None (Not a rejection) |
 | `invalid_resource` | The resource payload is invalid for cataloging. | ❌ No | Fix payload format |
@@ -25,6 +35,15 @@ Reasons are separated into **Local Transport Reasons** (emitted by this server) 
 | `lock_timeout` | Timed out acquiring the distributed lock for settlement. | ✅ Yes | Retry the `/settle` request |
 | `request_timeout` | The request timed out before completing. | ✅ Yes | Retry the request |
 | `submitted_outcome_unknown` | The settlement was submitted to the network, but timed out waiting for confirmation. | ⚠️ Maybe | Do NOT resubmit blindly; check transaction hash status on-chain |
+| `idempotency_conflict` | A settlement request with this Idempotency-Key is already in flight. | ✅ Yes | Wait briefly and retry with the same `Idempotency-Key` |
+| `idempotency_key_reused_with_different_payment` | The Idempotency-Key was already used for a settlement with different payment terms. | ❌ No | Use a new `Idempotency-Key` for distinct payments |
+| `invalid_idempotency_key` | The Idempotency-Key header exceeds 255 characters or contains disallowed characters. | ❌ No | Provide a 1 to 255 character printable ASCII `Idempotency-Key` |
+| `unsupported_scheme_network` | The requested payment scheme or network is not supported by this facilitator. | ❌ No | Use a scheme and network listed by `GET /supported` |
+| `pact_scheme_not_configured` | The pact payment scheme is not configured on this facilitator. | ❌ No | Target a facilitator configured with the pact scheme |
+| `readiness_not_configured` | Readiness checks are not configured on this facilitator. | ⚠️ Maybe | Check facilitator deployment configuration |
+| `shutdown_in_progress` | The server is shutting down and not accepting new requests. | ✅ Yes | Route the request to another healthy instance |
+| `resource_not_found` | The requested catalog resource was not found. | ❌ No | Verify the resource URL |
+| `route_not_found` | The requested HTTP route does not exist. | ❌ No | Check the endpoint path and HTTP method |
 
 ## Upstream Scheme Reasons (`@x402/stellar`)
 

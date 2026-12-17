@@ -177,4 +177,41 @@ describe('Asset decimals cache (#415)', () => {
     cache.clear();
     assert.equal(await cache.getDecimals('native'), 7);
   });
+
+  test('cache stamps expiresAt from the clock after the fetch resolves (#861)', async () => {
+    let clock = 10_000;
+    const ttlMs = 1_000;
+    const fetchDurationMs = 800;
+    let fetches = 0;
+    const contractId = 'C' + 'B'.repeat(55);
+
+    const cache = createAssetDecimalsCache({
+      preloaded: new Map(),
+      ttlMs,
+      now: () => clock,
+      fetchDecimals: async () => {
+        fetches += 1;
+        clock += fetchDurationMs;
+        return 6;
+      },
+    });
+
+    assert.equal(await cache.getDecimals(contractId), 6);
+    assert.equal(fetches, 1);
+    assert.equal(
+      cache.cache.get(contractId).expiresAt,
+      10_000 + fetchDurationMs + ttlMs,
+      'expiresAt must be stamped from fetch completion time, not fetch start time',
+    );
+
+    // Past fetchStart + ttlMs (11_000) but before fetchEnd + ttlMs (11_800): still cached.
+    clock = 11_500;
+    assert.equal(await cache.getDecimals(contractId), 6);
+    assert.equal(fetches, 1);
+
+    // At fetchEnd + ttlMs (11_800): expired, triggers a refetch.
+    clock = 11_800;
+    assert.equal(await cache.getDecimals(contractId), 6);
+    assert.equal(fetches, 2);
+  });
 });

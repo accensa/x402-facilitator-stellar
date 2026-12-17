@@ -1273,11 +1273,17 @@ components:
       required: false
       description: |
         Makes `/settle` exactly-once per key: retrying with the same key
-        replays the recorded response instead of settling again. When absent,
-        the key is derived from the request body. Backed by Postgres when
-        `DATABASE_URL` is set; process-local otherwise.
+        replays the recorded response instead of settling again. Must be 1 to
+        255 printable ASCII characters (`0x21`-`0x7E`, no whitespace or control
+        characters); longer or malformed values are rejected with HTTP 400
+        (`invalid_idempotency_key`). When absent, the key is derived from the
+        request body. Backed by Postgres when `DATABASE_URL` is set;
+        process-local otherwise.
       schema:
         type: string
+        minLength: 1
+        maxLength: 255
+        pattern: '^[!-~]+$'
 
   responses:
     Unauthorized:

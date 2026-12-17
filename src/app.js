@@ -13,6 +13,7 @@ import { createMetrics, signerMetrics } from './metrics.js';
 import { createIpPseudonymizationHook, createIpPseudonymizer } from './ip.js';
 import { createTrustProxyHook } from './trust-proxy.js';
 import { lockKeyFor } from './distributed-lock.js';
+import { InvalidIdempotencyKeyError, validateIdempotencyKey } from './idempotency.js';
 import { requestState } from './request-state.js';
 import { buildSettlementStore } from './store/index.js';
 import { registerDlqRoutes } from './dlq/routes.js';
@@ -727,6 +728,23 @@ export async function createApp(
         const checkSettle = await rateLimiter.checkSettle(req, network);
         if (!checkSettle.allowed)
           return rejectRateLimited(req, reply, '/settle', checkSettle, audit);
+
+        try {
+          validateIdempotencyKey(req.headers['idempotency-key']);
+        } catch (err) {
+          if (err instanceof InvalidIdempotencyKeyError) {
+            if (req.span) {
+              req.span.outcome = 'rejected';
+              req.span.reason = err.code;
+            }
+            return reply.code(400).send({
+              success: false,
+              errorReason: err.code,
+              errorMessage: err.message,
+            });
+          }
+          throw err;
+        }
 
         const idempotencyKey = settlementStore.deriveIdempotencyKey(req);
         // Tenant-safe store key: keyed callers scope the idempotency namespace

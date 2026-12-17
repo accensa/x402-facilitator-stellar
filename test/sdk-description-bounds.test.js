@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_DESCRIPTION_LENGTH, validateDiscoveryDeclaration } from '../src/sdk/validation.js';
-import { validateDiscoveryPolicy } from '../src/catalog/validation.js';
+import {
+  MAX_DESCRIPTION_LENGTH as CATALOG_MAX_DESCRIPTION_LENGTH,
+  validateDiscoveryPolicy,
+} from '../src/catalog/validation.js';
 
 /**
  * Description length bound shared by the SDK and the catalog (#700).
@@ -33,6 +36,7 @@ function catalogPolicyFor(description) {
 
 test('the exported bound is the catalog value', () => {
   assert.equal(MAX_DESCRIPTION_LENGTH, 200);
+  assert.equal(CATALOG_MAX_DESCRIPTION_LENGTH, MAX_DESCRIPTION_LENGTH);
 });
 
 test('an omitted description is accepted', () => {

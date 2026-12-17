@@ -164,4 +164,19 @@ describe('Exhaustive Rejection Reason Taxonomy', () => {
       await upstreamApp.close();
     }
   });
+
+  test('Limiter, IP, and idempotency codes are documented in LOCAL_REASONS (#860)', () => {
+    for (const code of [
+      'fee_ceiling_exceeded',
+      'rate_limit_store_unavailable',
+      'catalog_read_rate_limited',
+      'client_address_unresolved',
+      'rate_limit_exceeded',
+      'invalid_idempotency_key',
+    ]) {
+      assertValidReason(code);
+      assert.equal(typeof LOCAL_REASONS[code], 'string');
+      assert.ok(LOCAL_REASONS[code].length > 0, `${code} must have a non-empty description`);
+    }
+  });
 });

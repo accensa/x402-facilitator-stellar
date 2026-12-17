@@ -6,7 +6,9 @@ import {
   extractDiscoveryInfo,
   validateDiscoveryExtension,
 } from '@x402/extensions';
-import { validateAmount, STELLAR_DECIMALS } from '../sdk/validation.js';
+import { validateAmount, STELLAR_DECIMALS, MAX_DESCRIPTION_LENGTH } from '../sdk/validation.js';
+
+export { MAX_DESCRIPTION_LENGTH };
 
 // Pre-compiled regex patterns to avoid recompilation overhead and garbage collection pressure
 const ROUTE_PARAM_REGEX = /\{([^}]+)\}/g;
@@ -34,9 +36,6 @@ const ROUTE_PARAM_REGEX = /\{([^}]+)\}/g;
  * would make that call stateful across invocations.
  */
 const MARKUP_PATTERN = /<[a-zA-Z/!]|&(?:lt|gt|#0*6[02]|#[xX]0*3[cC]);/;
-
-/** Longest description the catalog will index, in UTF-16 code units. */
-const MAX_DESCRIPTION_LENGTH = 200;
 
 /**
  * Truncates a description to at most `maxLength` UTF-16 code units without

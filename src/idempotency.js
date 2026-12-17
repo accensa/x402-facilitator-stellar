@@ -36,6 +36,64 @@ const DEFAULT_RECOVERY_INTERVAL_MS = 10_000;
  */
 export const DEFAULT_PENDING_CLAIM_TIMEOUT_MS = 60_000;
 
+/**
+ * Maximum length of a caller-supplied Idempotency-Key header (#865).
+ *
+ * Kept well under Postgres's ~2.7 KB btree index limit so an oversized header
+ * is rejected with 400 before reaching the store instead of failing the insert
+ * and tripping the degrade path.
+ */
+export const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
+
+/**
+ * Allowed shape for a trimmed Idempotency-Key header (#865): printable visible
+ * ASCII (0x21..0x7E), rejecting control characters, internal whitespace, and
+ * non-ASCII bytes.
+ */
+export const IDEMPOTENCY_KEY_PATTERN = /^[!-~]+$/;
+
+/** Thrown when a caller supplies an oversized or malformed Idempotency-Key. */
+export class InvalidIdempotencyKeyError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'InvalidIdempotencyKeyError';
+    this.code = 'invalid_idempotency_key';
+    this.statusCode = 400;
+  }
+}
+
+/**
+ * Validates and normalizes a raw `Idempotency-Key` header value (#865).
+ * Returns the trimmed key string when valid, or `null` when the header is
+ * absent/empty (allowing the caller to fall back to the body-hash path).
+ * Throws {@link InvalidIdempotencyKeyError} for keys that exceed
+ * {@link MAX_IDEMPOTENCY_KEY_LENGTH} or contain disallowed characters.
+ *
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+export function validateIdempotencyKey(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') {
+    throw new InvalidIdempotencyKeyError('Idempotency-Key header must be a single string');
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    throw new InvalidIdempotencyKeyError('Idempotency-Key header must not be blank');
+  }
+  if (trimmed.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+    throw new InvalidIdempotencyKeyError(
+      `Idempotency-Key header must be at most ${MAX_IDEMPOTENCY_KEY_LENGTH} characters`,
+    );
+  }
+  if (!IDEMPOTENCY_KEY_PATTERN.test(trimmed)) {
+    throw new InvalidIdempotencyKeyError(
+      'Idempotency-Key header must contain only printable ASCII characters without whitespace or control characters',
+    );
+  }
+  return trimmed;
+}
+
 /** Process-lifetime store. The shape Postgres degrades into. */
 export class MemoryIdempotencyStore {
   /**
@@ -53,10 +111,10 @@ export class MemoryIdempotencyStore {
     this.now = now;
   }
 
-  /** Stable per-request key: client header when present, body hash otherwise. */
+  /** Stable per-request key: validated client header when present, body hash otherwise. */
   keyFor(req) {
-    const header = req.get('idempotency-key');
-    if (header) return header.trim();
+    const validated = validateIdempotencyKey(req.get('idempotency-key'));
+    if (validated !== null) return validated;
     return (
       'body:' +
       crypto
