@@ -19,6 +19,8 @@ export const LOCAL_REASONS = Object.freeze({
   request_timeout: 'The request timed out before completing.',
   submitted_outcome_unknown:
     'The settlement was submitted to the network, but timed out waiting for confirmation.',
+  unsupported_network:
+    'The requested network is not served by this facilitator instance, whereas invalid_network is returned when the upstream scheme does not support the network.',
 });
 
 export const UPSTREAM_REASONS = Object.freeze({
