@@ -23,6 +23,7 @@ This table is the authoritative answer to "what is authenticated here". It is au
 | `GET /discovery/resources` | none | no¹ | open **by design** | Catalog read: agents and sellers browse the Bazaar before they hold a key. |
 | `GET /discovery/resource` | none | no¹ | open **by design** | Single-resource read, keyed by the `url` query parameter (#222): the point lookup behind the listing, so it carries the same posture and the same rationale. Optional `toolName` narrows to one tool on that URL. `404` with reason `resource_not_found` when nothing matches. |
 | `GET /discovery/search` | none | no¹ | open **by design** | Catalog search — same rationale as the listing read, but the more expensive of the two. |
+| `GET /pactwright/exact-pacts` | none | no | open **by design** | Pactwright exact-refund pacts for indexers: the payments are on-chain, and the condition is what the seller published in its 402. |
 | `POST /discovery/resources` | API key | yes (catalog bucket) | open | Catalog write: creates or overwrites a public listing, so it is metered and audited. |
 | `DELETE /discovery/resource` | API key | yes (catalog bucket) | open | Catalog removal, keyed by the `url` query parameter with optional `toolName` (#221): deletes a listing, so it is metered and audited like the write. Any valid key may remove any listing — keys carry no owner, so there is no ownership to enforce. `404` with reason `resource_not_found` when nothing matched. |
 | `POST /verify` | API key | yes (verify bucket) | open | Sponsors verification work; consumes resources, so it is metered. |
@@ -110,7 +111,7 @@ Cross-origin access is decided **per route class**, because the two classes carr
 
 | Route class | Routes | Default policy |
 | --- | --- | --- |
-| Public reads | `GET /supported`, `GET /discovery/resources`, `GET /discovery/resource`, `GET /discovery/search` (and `/healthz`) | Any origin. These are unauthenticated and carry no credential worth protecting — a browser-based agent or catalog explorer needs them. |
+| Public reads | `GET /supported`, `GET /discovery/resources`, `GET /discovery/resource`, `GET /discovery/search`, `GET /pactwright/exact-pacts` (and `/healthz`) | Any origin. These are unauthenticated and carry no credential worth protecting — a browser-based agent or catalog explorer needs them. |
 | Authenticated | `POST /verify`, `POST /settle`, `POST /pact/submit`, `GET /usage`, `GET /settlements/:idempotencyKey`, `POST /discovery/resources`, `DELETE /discovery/resource` | **No grant by default.** These routes carry an API key; a permissive policy would let any web page send a caller's key somewhere it should not go. |
 
 Allowed origins for the authenticated class are configured via `CORS_ALLOWED_ORIGINS` as a comma-separated list:

@@ -62,7 +62,10 @@ describe('JWKS single-flight', () => {
   });
 
   test('a rejected construction is cleared so the next call retries', async () => {
-    const verifier = createJwtVerifier('not-a-valid-uri');
+    const verifier = createJwtVerifier('not-a-valid-uri', {
+      issuer: 'test-issuer',
+      audience: 'test-audience',
+    });
 
     // `new URL()` throws while the attempt is in flight. The entry must be
     // cleared when it settles, so the retry makes a fresh attempt instead of

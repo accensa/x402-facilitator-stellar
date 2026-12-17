@@ -13,9 +13,11 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
+import { fileURLToPath } from 'node:url';
 import { executeInSandbox } from '../src/mcp/security.js';
 
 const securityModuleUrl = new URL('../src/mcp/security.js', import.meta.url).href;
+const registryPath = fileURLToPath(new URL('./fixtures/sandbox-handlers.js', import.meta.url));
 
 /**
  * Runs scenarios through the direct (non-worker) path inside a worker thread,
@@ -36,15 +38,14 @@ function runDirectScenarios() {
       };
 
       const outcomes = {};
-      outcomes.undefinedSync = await settle(() => executeInSandbox(() => undefined, {}));
-      outcomes.undefinedAsync = await settle(() =>
-        executeInSandbox(async () => undefined, {}),
-      );
+      const options = { registryPath: workerData.registryPath };
+      outcomes.undefinedSync = await settle(() => executeInSandbox('noop', {}, options));
+      outcomes.undefinedAsync = await settle(() => executeInSandbox('asyncNoop', {}, options));
       outcomes.validPayload = await settle(() =>
-        executeInSandbox(async () => ({ doubled: 42 }), {}, { maxPayloadSize: 1024 }),
+        executeInSandbox('doubled', { value: 21 }, { ...options, maxPayloadSize: 1024 }),
       );
       outcomes.oversized = await settle(() =>
-        executeInSandbox(async () => ({ blob: 'x'.repeat(4096) }), {}, { maxPayloadSize: 100 }),
+        executeInSandbox('oversizedBlob', {}, { ...options, maxPayloadSize: 100 }),
       );
       parentPort.postMessage(outcomes);
     })().catch(err => parentPort.postMessage({ fatal: err.message }));
@@ -53,7 +54,7 @@ function runDirectScenarios() {
   return new Promise((resolve, reject) => {
     const worker = new Worker(workerCode, {
       eval: true,
-      workerData: { moduleUrl: securityModuleUrl },
+      workerData: { moduleUrl: securityModuleUrl, registryPath },
     });
     worker.once('message', resolve);
     worker.once('error', reject);
@@ -62,34 +63,33 @@ function runDirectScenarios() {
 
 describe('sandbox execution with undefined handler results (#767)', () => {
   test('worker mode: a handler returning undefined succeeds', async () => {
-    const result = await executeInSandbox(() => undefined, {});
+    const result = await executeInSandbox('noop', {}, { registryPath });
     assert.equal(result, undefined);
   });
 
   test('worker mode: a Promise resolving to undefined succeeds', async () => {
-    const result = await executeInSandbox(async () => undefined, {});
+    const result = await executeInSandbox('asyncNoop', {}, { registryPath });
     assert.equal(result, undefined);
   });
 
   test('worker mode: valid results are still returned', async () => {
-    const result = await executeInSandbox(async params => ({ doubled: params.value * 2 }), {
-      value: 21,
-    });
+    const result = await executeInSandbox('doubled', { value: 21 }, { registryPath });
     assert.deepEqual(result, { doubled: 42 });
   });
 
   test('worker mode: oversized serialized results are still rejected', async () => {
     await assert.rejects(
-      executeInSandbox(async () => ({ data: 'x'.repeat(2_000_000) }), {}, { maxPayloadSize: 1000 }),
+      executeInSandbox('bigPayload', {}, { registryPath, maxPayloadSize: 1000 }),
       /exceeds maximum size|payload_too_large/,
     );
   });
 
   test('worker mode: a valid result just under the limit is accepted', async () => {
     const result = await executeInSandbox(
-      async () => ({ data: 'x'.repeat(100) }),
+      'justUnder',
       {},
       {
+        registryPath,
         maxPayloadSize: 1000,
       },
     );

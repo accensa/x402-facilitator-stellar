@@ -24,9 +24,21 @@ export function toStroops(amount) {
   }
   if (typeof amount === 'bigint') return amount.toString();
   const [intPart, fracPart = ''] = amount.split('.');
+
+  const cleanInt = intPart.replace(/^\+/, '');
+  const isZeroInt = cleanInt === '' || /^0+$/.test(cleanInt);
   const truncatedFrac = fracPart.slice(0, STELLAR_DECIMALS);
+  const isZeroTruncatedFrac = truncatedFrac === '' || /^0+$/.test(truncatedFrac);
+  const hasNonZeroFrac = /[1-9]/.test(fracPart);
+
+  if (isZeroInt && isZeroTruncatedFrac && hasNonZeroFrac) {
+    throw new Error(
+      `Amount "${amount}" cannot be represented in stroops: amounts below 1 stroop (10^-7) truncate to zero.`,
+    );
+  }
+
   const paddedFrac = truncatedFrac.padEnd(STELLAR_DECIMALS, '0');
-  return BigInt(intPart.replace(/^\+/, '') + paddedFrac).toString();
+  return BigInt(cleanInt + paddedFrac).toString();
 }
 
 /**
@@ -35,13 +47,28 @@ export function toStroops(amount) {
  */
 export function createStellarDiscoveryResource(params) {
   const errors = validateDiscoveryDeclaration(params);
+
+  // Default only when the network was genuinely omitted. An empty string is
+  // usually an unset environment variable, and silently publishing to testnet
+  // is worse than failing: `||` would treat '' as absent.
+  let network = 'stellar:testnet';
+  if (params && typeof params === 'object') {
+    if (params.network !== undefined && params.network !== null) {
+      if (typeof params.network !== 'string' || params.network === '') {
+        errors.push('network must be a non-empty string when provided');
+      } else {
+        network = params.network;
+      }
+    }
+  }
+
   if (errors.length > 0) {
     throw new Error('Invalid discovery declaration:\n - ' + errors.join('\n - '));
   }
 
   return {
     ...params,
-    network: params.network || 'stellar:testnet',
+    network,
     scheme: params.scheme || 'exact',
     pricing: {
       ...params.pricing,
