@@ -12,12 +12,16 @@ import { MemoryCatalogStore } from '../src/catalog/memory.js';
 const decode = header => JSON.parse(Buffer.from(header, 'base64').toString('utf8')).bazaar;
 
 describe('discoveryETag (#972)', () => {
-  test('is weak, stable across param order and changes with version or params', () => {
+  test('pins the concrete weak validator example and version invalidation', () => {
+    const etag = discoveryETag(1, { a: '1' });
+    assert.equal(etag.startsWith('W/"1-'), true);
+    assert.equal(etag, discoveryETag(1, { a: '1' }));
+    assert.notEqual(etag, discoveryETag(2, { a: '1' }));
+  });
+  test('is stable across param order and changes with params', () => {
     const a = discoveryETag(7, { network: 'stellar:pubnet', type: 'http' });
     const b = discoveryETag(7, { type: 'http', network: 'stellar:pubnet' });
     assert.equal(a, b);
-    assert.match(a, /^W\/"[^"]+"$/);
-    assert.notEqual(a, discoveryETag(8, { type: 'http', network: 'stellar:pubnet' }));
     assert.notEqual(a, discoveryETag(7, { type: 'stdio', network: 'stellar:pubnet' }));
     assert.equal(discoveryETag(0, {}), discoveryETag(0, { gone: undefined }));
   });
