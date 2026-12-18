@@ -117,7 +117,7 @@ test('partial descriptions report only the undescribed parameters, in template o
     [],
   );
 
-  // Descriptions for names the template does not use are ignored.
+  // Descriptions for names the template does not use are rejected (#877).
   assert.deepEqual(
     validate(template, {
       org: 'Organisation',
@@ -125,8 +125,34 @@ test('partial descriptions report only the undescribed parameters, in template o
       issue: 'Issue number',
       unused: 'Unused',
     }),
-    [],
+    ['Unknown parameter "unused" in parameters (not present in routeTemplate)'],
   );
+});
+
+test('unused parameters keys and case-only mismatches are rejected (#877)', () => {
+  // Unused key on a template with placeholders names the offending key.
+  assert.deepEqual(validate('/api/{id}', { id: 'Identifier', extra: 'Unused parameter' }), [
+    'Unknown parameter "extra" in parameters (not present in routeTemplate)',
+  ]);
+
+  // Unused key on a template with no placeholders is also rejected.
+  assert.deepEqual(validate('/api/health', { region: 'Region name' }), [
+    'Unknown parameter "region" in parameters (not present in routeTemplate)',
+  ]);
+
+  // Case-only mismatch reports both the missing required description and the mismatched key.
+  assert.deepEqual(validate('/api/{userId}', { userid: 'The user identifier' }), [
+    missingDescription('userId'),
+    'Unknown parameter "userid" in parameters (case mismatch with routeTemplate placeholder "userId")',
+  ]);
+
+  // Case-only duplicate alongside the valid key still flags the wrong-case entry.
+  assert.deepEqual(validate('/api/{userId}', { userId: 'Valid', USERID: 'Wrong case' }), [
+    'Unknown parameter "USERID" in parameters (case mismatch with routeTemplate placeholder "userId")',
+  ]);
+
+  // A valid declaration still passes.
+  assert.deepEqual(validate('/api/{userId}', { userId: 'The user identifier' }), []);
 });
 
 test('mixed empty, invalid, duplicate and missing placeholders are reported in template order', () => {

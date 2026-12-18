@@ -417,6 +417,43 @@ describe('MemoryCatalogStore.listResources', () => {
       assert.strictEqual(mcpOnly.items[0].toolName, 'search');
     });
 
+    test('a provisional listing with no expires_at stays visible and is not pruned', async () => {
+      const verifyStore = new MemoryCatalogStore({ catalogVerifyTtlMs: 5 });
+      await verifyStore.upsertResource(
+        createHttpListing({
+          url: 'http://no-expiry',
+          serviceName: 'No Expiry Service',
+          description: 'Legacy provisional listing',
+        }),
+        'verify',
+      );
+      delete verifyStore.resources.get('http://no-expiry::').expires_at;
+
+      assert.ok(await verifyStore.getResource('http://no-expiry'));
+      assertListResults(await verifyStore.listResources({}), {
+        total: 1,
+        count: 1,
+        urls: ['http://no-expiry'],
+      });
+      const found = await verifyStore.search({ query: 'legacy' });
+      assert.deepEqual(
+        found.resources.map(resource => resource.url),
+        ['http://no-expiry'],
+      );
+      assert.strictEqual(await verifyStore.pruneExpired(), 0);
+      assert.ok(await verifyStore.getResource('http://no-expiry'));
+    });
+
+    test('a provisional listing with a past expires_at is still hidden and pruned', async () => {
+      const verifyStore = new MemoryCatalogStore({ catalogVerifyTtlMs: 10_000 });
+      await verifyStore.upsertResource(createHttpListing({ url: 'http://past-expiry' }), 'verify');
+      verifyStore.resources.get('http://past-expiry::').expires_at = Date.now() - 1_000;
+
+      assert.equal(await verifyStore.getResource('http://past-expiry'), null);
+      assertListResults(await verifyStore.listResources({}), { total: 0, count: 0, urls: [] });
+      assert.strictEqual(await verifyStore.pruneExpired(), 1);
+    });
+
     test('an expired provisional entry does not count toward total even when filtered', async () => {
       // total must agree with the filtered-and-visible set, never with the raw
       // map size — otherwise a client paginating by total walks phantom pages.
@@ -583,7 +620,7 @@ describe('MemoryCatalogStore.listResources', () => {
       assert.strictEqual(res.total, 1);
     });
 
-    test('provisional resource without expires_at is considered expired', async () => {
+    test('provisional resource without expires_at stays visible', async () => {
       const pStore = new MemoryCatalogStore();
       const res1 = createHttpListing({ url: 'http://prov' });
       await pStore.upsertResource(res1, 'verify');
@@ -592,7 +629,8 @@ describe('MemoryCatalogStore.listResources', () => {
       entry.expires_at = null;
 
       const res = await pStore.listResources({});
-      assert.strictEqual(res.total, 0);
+      assert.strictEqual(res.total, 1);
+      assert.strictEqual(await pStore.pruneExpired(), 0);
     });
 
     test('handles missing first_seen_at during sorting', async () => {

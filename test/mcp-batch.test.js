@@ -55,6 +55,18 @@ describe('processBatch (#571)', () => {
     assert.equal(calls.length, 0);
   });
 
+  test('a non-array batch is refused with -32600 and dispatches nothing', async () => {
+    for (const batch of [null, undefined, {}, 'not an array', 42]) {
+      const { dispatch, calls } = makeDispatch();
+      const out = await processBatch(batch, dispatch);
+
+      assert.equal(Array.isArray(out), false);
+      assert.equal(out.id, null);
+      assert.equal(out.error.code, -32600);
+      assert.equal(calls.length, 0);
+    }
+  });
+
   test('the default limit accepts 25 requests and refuses 26 with both numbers', async () => {
     assert.equal(MAX_BATCH_SIZE, 25, 'the documented default is part of this contract');
 

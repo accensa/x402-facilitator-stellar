@@ -76,8 +76,13 @@ export class FailoverHealthChecker {
     /** @type {'healthy' | 'degraded' | 'recovering'} */
     this.localStatus = 'healthy';
 
-    /** @type {Map<string, {healthy: boolean, lastCheck: number}>} */
+    /** @type {Map<string, {healthy: boolean, lastCheck: number | null}>} */
     this.remoteStatus = new Map();
+    for (const remote of this.regions) {
+      if (remote.region !== this.region) {
+        this.remoteStatus.set(remote.region, { healthy: false, lastCheck: null });
+      }
+    }
 
     this._localFailures = 0;
     this._localSuccesses = 0;
@@ -168,10 +173,10 @@ export class FailoverHealthChecker {
         const prev = this.remoteStatus.get(remote.region);
         this.remoteStatus.set(remote.region, { healthy, lastCheck: Date.now() });
 
-        if (prev && !prev.healthy && healthy) {
+        if (prev?.lastCheck != null && !prev.healthy && healthy) {
           this.log(`[FailoverHealth] remote ${remote.region}: recovered`);
           this._emit({ type: 'remote_recovered', region: remote.region, status: 'healthy' });
-        } else if (prev && prev.healthy && !healthy) {
+        } else if (prev?.lastCheck != null && prev.healthy && !healthy) {
           this.warn(`[FailoverHealth] remote ${remote.region}: degraded`);
           this._emit({ type: 'remote_degraded', region: remote.region, status: 'degraded' });
         }

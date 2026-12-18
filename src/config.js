@@ -11,6 +11,13 @@ export const TESTNET = 'stellar:testnet';
 export const PUBNET = 'stellar:pubnet';
 
 /**
+ * Default per-transaction fee ceiling in stroops, shared by resolveConfig
+ * (facilitator.js) and RateLimiter so worst-case fee reservations derive from
+ * the same single source of truth (#869).
+ */
+export const DEFAULT_MAX_TX_FEE_STROOPS = 50_000;
+
+/**
  * Minimum length of an API key secret, enforced at boot (#207).
  *
  * Exported so the constraint is testable and documented rather than being a
@@ -257,7 +264,7 @@ export function resolveConfig(env = process.env) {
       horizonUrl: env.HORIZON_URL || 'https://horizon-testnet.stellar.org',
       maxTransactionFeeStroops: parsePositiveInt(env.MAX_TX_FEE_STROOPS, {
         name: 'MAX_TX_FEE_STROOPS',
-        defaultValue: 50_000,
+        defaultValue: DEFAULT_MAX_TX_FEE_STROOPS,
         min: 100,
         max: 10_000_000,
       }),
@@ -444,7 +451,7 @@ export function resolveConfig(env = process.env) {
       // defaultValue: 50_000 stroops ceiling derived with ~9.89x headroom over p90 to absorb surges.
       maxTransactionFeeStroops: parsePositiveInt(env.MAX_TX_FEE_STROOPS_PUBNET, {
         name: 'MAX_TX_FEE_STROOPS_PUBNET',
-        defaultValue: 50_000,
+        defaultValue: DEFAULT_MAX_TX_FEE_STROOPS,
         min: 5_056,
         max: 10_000_000,
       }),
@@ -464,6 +471,10 @@ export function resolveConfig(env = process.env) {
       ),
     };
   }
+
+  // Expose the resolved per-network fee ceilings to RateLimiter so fee
+  // reservations use the exact caps facilitator.js enforces (#869).
+  rateLimits.perNetwork = perNetwork;
 
   /**
    * Express `trust proxy` setting, from TRUST_PROXY.
