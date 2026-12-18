@@ -366,7 +366,7 @@ What `/readyz` reports when `REGION` is set:
 curl -s http://localhost:3402/readyz | jq .failover
 # { "region": "us-east-1", "localStatus": "healthy", "failoverActive": false,
 #   "preferredRegion": "us-east-1",
-#   "remoteRegions": { "eu-west-1": { "priority": 2 } } }
+#   "remoteRegions": { "eu-west-1": { "healthy": false, "lastCheck": null, "priority": 2 } }
 ```
 
 `localStatus` and `failoverActive` describe **that instance's own** region; the peer is

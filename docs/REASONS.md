@@ -44,6 +44,7 @@ Reasons are separated into **Local Transport Reasons** (emitted by this server) 
 | `shutdown_in_progress` | The server is shutting down and not accepting new requests. | ✅ Yes | Route the request to another healthy instance |
 | `resource_not_found` | The requested catalog resource was not found. | ❌ No | Verify the resource URL |
 | `route_not_found` | The requested HTTP route does not exist. | ❌ No | Check the endpoint path and HTTP method |
+| `unsupported_network` | The requested network is not served by this facilitator instance, whereas invalid_network is returned when the upstream scheme does not support the network. | ❌ No | Target a network served by this instance (see `GET /supported`) |
 
 ## Upstream Scheme Reasons (`@x402/stellar`)
 

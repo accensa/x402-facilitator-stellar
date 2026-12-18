@@ -28,15 +28,7 @@ function invalid(field, reason, message) {
   return { valid: false, field, reason, message };
 }
 
-/**
- * Validates that a body contains the required payment fields.
- * This is shared validation logic used by both payment routes and discovery routes.
- *
- * @param {unknown} body - the parsed JSON request body (req.body)
- * @returns {{valid: true, paymentPayload: object, paymentRequirements: object}
- *   | {valid: false, field: string, reason: string, message: string}}
- */
-export function validatePaymentFields(body) {
+function validatePaymentShape(body) {
   const { paymentPayload, paymentRequirements } = body ?? {};
 
   if (!isPlainObject(paymentPayload)) {
@@ -68,6 +60,50 @@ export function validatePaymentFields(body) {
 }
 
 /**
+ * Verifies that optional transport-routing fields on paymentPayload (scheme,
+ * network) agree with paymentRequirements when present (#870). Omitted fields
+ * (undefined) remain accepted so payloads that rely solely on
+ * paymentRequirements keep working.
+ */
+function validatePayloadMatch(paymentPayload, paymentRequirements) {
+  if (paymentPayload.scheme !== undefined && paymentPayload.scheme !== paymentRequirements.scheme) {
+    return invalid(
+      'paymentPayload.scheme',
+      'payload_requirements_mismatch',
+      `paymentPayload.scheme "${String(paymentPayload.scheme)}" does not match paymentRequirements.scheme "${paymentRequirements.scheme}"`,
+    );
+  }
+  if (
+    paymentPayload.network !== undefined &&
+    paymentPayload.network !== paymentRequirements.network
+  ) {
+    return invalid(
+      'paymentPayload.network',
+      'payload_requirements_mismatch',
+      `paymentPayload.network "${String(paymentPayload.network)}" does not match paymentRequirements.network "${paymentRequirements.network}"`,
+    );
+  }
+  return { valid: true, paymentPayload, paymentRequirements };
+}
+
+/**
+ * Validates that a body contains the required payment fields and that any
+ * scheme or network present on paymentPayload agrees with paymentRequirements.
+ * This is shared validation logic used by both payment routes and discovery routes.
+ *
+ * @param {unknown} body - the parsed JSON request body (req.body)
+ * @returns {{valid: true, paymentPayload: object, paymentRequirements: object}
+ *   | {valid: false, field: string, reason: string, message: string}}
+ */
+export function validatePaymentFields(body) {
+  const shape = validatePaymentShape(body);
+  if (!shape.valid) {
+    return shape;
+  }
+  return validatePayloadMatch(shape.paymentPayload, shape.paymentRequirements);
+}
+
+/**
  * @param {unknown} body - the parsed JSON request body (req.body)
  * @param {{networks: string[]}} config - resolved config; networks is the
  *   allowlist of CAIP-2 network identifiers this instance serves
@@ -75,9 +111,9 @@ export function validatePaymentFields(body) {
  *   | {valid: false, field: string, reason: string, message: string}}
  */
 export function validatePaymentBody(body, config) {
-  const fieldValidation = validatePaymentFields(body);
-  if (!fieldValidation.valid) {
-    return fieldValidation;
+  const shape = validatePaymentShape(body);
+  if (!shape.valid) {
+    return shape;
   }
 
   // A distinct code from invalid_request: the body is well-formed, it just
@@ -86,13 +122,13 @@ export function validatePaymentBody(body, config) {
   // before the scheme sees it, matters because config.js keeps testnet and
   // pubnet signers rigidly separate — the failure mode of getting network
   // handling wrong on a pubnet instance is losing real money.
-  if (!config.networks.includes(fieldValidation.paymentRequirements.network)) {
+  if (!config.networks.includes(shape.paymentRequirements.network)) {
     return invalid(
       'paymentRequirements.network',
       'unsupported_network',
-      `network "${fieldValidation.paymentRequirements.network}" is not served by this instance (serves: ${config.networks.join(', ')})`,
+      `network "${shape.paymentRequirements.network}" is not served by this instance (serves: ${config.networks.join(', ')})`,
     );
   }
 
-  return fieldValidation;
+  return validatePayloadMatch(shape.paymentPayload, shape.paymentRequirements);
 }

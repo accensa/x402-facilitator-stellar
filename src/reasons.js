@@ -52,6 +52,8 @@ export const LOCAL_REASONS = Object.freeze({
   shutdown_in_progress: 'The server is shutting down and not accepting new requests.',
   resource_not_found: 'The requested catalog resource was not found.',
   route_not_found: 'The requested HTTP route does not exist.',
+  unsupported_network:
+    'The requested network is not served by this facilitator instance, whereas invalid_network is returned when the upstream scheme does not support the network.',
 });
 
 export const UPSTREAM_REASONS = Object.freeze({

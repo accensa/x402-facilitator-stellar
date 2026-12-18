@@ -38,6 +38,9 @@ const errorFrame = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, 
  * @returns {Promise<object | object[]>}
  */
 export async function processBatch(batch, dispatch, { maxSize = MAX_BATCH_SIZE } = {}) {
+  if (!Array.isArray(batch)) {
+    return errorFrame(null, -32600, 'Invalid Request: batch must be an array');
+  }
   if (batch.length === 0) {
     return errorFrame(null, -32600, 'Invalid Request: batch must not be empty');
   }

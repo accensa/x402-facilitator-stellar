@@ -71,6 +71,22 @@ describe('Exhaustive Rejection Reason Taxonomy', () => {
     assert.equal(json.invalidReason, 'invalid_request');
   });
 
+  test('Unsupported Network (unsupported_network)', async () => {
+    const res = await app.post('/verify', {
+      ...VALID_BODY,
+      paymentRequirements: {
+        ...VALID_BODY.paymentRequirements,
+        network: 'stellar:pubnet',
+      },
+    });
+    const json = await res.json();
+    assertValidReason(json.invalidReason);
+    assert.equal(json.invalidReason, 'unsupported_network');
+    assert.ok(Object.hasOwn(LOCAL_REASONS, 'unsupported_network'));
+    assert.ok(Object.hasOwn(UPSTREAM_REASONS, 'invalid_network'));
+    assert.match(LOCAL_REASONS.unsupported_network, /invalid_network/);
+  });
+
   test('Rate Limited', async () => {
     const limitedApp = await serve({ rateLimiter: stubRateLimiter({ allow: false }) });
     try {

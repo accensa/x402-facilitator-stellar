@@ -106,6 +106,25 @@ export function validateDiscoveryDeclaration(decl) {
         errors.push(`Missing description for parameter: ${name}`);
       }
     }
+
+    if (decl.parameters && typeof decl.parameters === 'object' && !Array.isArray(decl.parameters)) {
+      const lowerToTemplateName = new Map();
+      for (const templateName of seen) {
+        lowerToTemplateName.set(templateName.toLowerCase(), templateName);
+      }
+      for (const key of Object.keys(decl.parameters)) {
+        if (!seen.has(key)) {
+          const caseMatch = lowerToTemplateName.get(key.toLowerCase());
+          if (caseMatch) {
+            errors.push(
+              `Unknown parameter "${key}" in parameters (case mismatch with routeTemplate placeholder "${caseMatch}")`,
+            );
+          } else {
+            errors.push(`Unknown parameter "${key}" in parameters (not present in routeTemplate)`);
+          }
+        }
+      }
+    }
   }
 
   if (!decl.pricing || typeof decl.pricing !== 'object') {

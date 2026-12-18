@@ -37,8 +37,17 @@ export function registerDlqRoutes(
     async (req, reply) => {
       const { status } = req.query;
       const VALID_STATUSES = new Set(['pending', 'exhausted', 'resolved', 'discarded']);
-      if (status && !VALID_STATUSES.has(status)) {
-        return reply.code(400).send({ error: 'invalid_request', reason: 'invalid_status' });
+      let statuses = null;
+      if (Array.isArray(status)) {
+        if (status.length === 0 || status.some(s => !VALID_STATUSES.has(s))) {
+          return reply.code(400).send({ error: 'invalid_request', reason: 'invalid_status' });
+        }
+        statuses = [...new Set(status)];
+      } else if (status) {
+        if (!VALID_STATUSES.has(status)) {
+          return reply.code(400).send({ error: 'invalid_request', reason: 'invalid_status' });
+        }
+        statuses = [status];
       }
 
       // Clamp here as well as in the store so the reported pagination
@@ -51,7 +60,26 @@ export function registerDlqRoutes(
       if (isNaN(offset)) offset = 0;
       offset = Math.max(0, offset);
 
-      const result = await dlq.list({ status: status ?? null, limit, offset });
+      let result;
+      if (!statuses || statuses.length === VALID_STATUSES.size) {
+        result = await dlq.list({ status: null, limit, offset });
+      } else if (statuses.length === 1) {
+        result = await dlq.list({ status: statuses[0], limit, offset });
+      } else {
+        const fetchLimit = Math.min(offset + limit, 200);
+        const partials = await Promise.all(
+          statuses.map(s => dlq.list({ status: s, limit: fetchLimit, offset: 0 })),
+        );
+        const merged = partials.flatMap(p => p.items);
+        merged.sort((a, b) => {
+          const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+          const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+          if (tb !== ta) return tb - ta;
+          return Number(b.id ?? 0) - Number(a.id ?? 0);
+        });
+        const total = partials.reduce((sum, p) => sum + p.total, 0);
+        result = { items: merged.slice(offset, offset + limit), total };
+      }
       return reply.send({
         ok: true,
         items: result.items,
