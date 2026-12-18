@@ -246,7 +246,15 @@ test('keyFor: enforces max length and printable ASCII shape (#865)', () => {
     err => err instanceof InvalidIdempotencyKeyError && err.code === 'invalid_idempotency_key',
   );
 
-  for (const bad of ['   ', 'has space', 'bad\nkey', 'bad\rkey', 'bad\x00key', 'bad\x7fkey', 'café']) {
+  for (const bad of [
+    '   ',
+    'has space',
+    'bad\nkey',
+    'bad\rkey',
+    'bad\x00key',
+    'bad\x7fkey',
+    'café',
+  ]) {
     assert.throws(
       () => store.keyFor({ get: () => bad, body: {} }),
       InvalidIdempotencyKeyError,
