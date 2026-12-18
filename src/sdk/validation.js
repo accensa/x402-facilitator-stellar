@@ -11,7 +11,7 @@ export const STELLAR_DECIMALS = 7;
  * Longest description the catalog indexes, in UTF-16 code units. The catalog
  * truncates at this bound; the SDK rejects longer values so a seller is not
  * surprised by a description that was silently shortened after publication.
- * Kept in sync with MAX_DESCRIPTION_LENGTH in src/catalog/validation.js.
+ * Imported by src/catalog/validation.js as the single source of truth.
  */
 export const MAX_DESCRIPTION_LENGTH = 200;
 

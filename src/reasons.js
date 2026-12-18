@@ -1,3 +1,12 @@
+// Domain-specific reason codes owned by their respective subsystems:
+// - src/catalog/validation.js: catalog policy hard-drop reasons (invalid_declaration,
+//   invalid_extension_schema, invalid_pricing_amount, invalid_routeTemplate,
+//   invalid_url, invalid_url_scheme, missing_or_invalid_discovery_extension)
+// - src/dlq/routes.js: dead-letter queue admin reasons (already_discarded,
+//   already_resolved, dead_letter_not_found, invalid_id, invalid_status)
+// - src/pact-scheme.js: pact scheme verification/settlement reasons
+//   (fee_bump_signing_failed, transaction_failed, transaction_signing_failed,
+//   transaction_submission_failed, unexpected_settle_error, invalid_pact_stellar_*)
 export const LOCAL_REASONS = Object.freeze({
   invalid_request:
     'The request body is malformed, missing required fields, or structurally impossible.',
@@ -5,10 +14,22 @@ export const LOCAL_REASONS = Object.freeze({
   missing_auth_header: 'The Authorization header is missing from the request.',
   malformed_auth_header: 'The Authorization header is malformed or invalid.',
   invalid_api_key: 'The provided API key is invalid or unauthorized.',
+  revoked_api_key: 'The provided API key has been revoked.',
+  expired_api_key: 'The provided API key has expired.',
+  invalid_token: 'The provided bearer token is invalid.',
+  token_expired: 'The provided bearer token has expired.',
+  insufficient_scope: 'The authenticated caller does not have the required scope for this route.',
   open_mode_usage_forbidden:
     'The /usage route requires an API key, but the server is running in open mode.',
   rate_limited: 'The caller has exceeded their request rate limit.',
+  rate_limit_exceeded: 'The caller has exceeded the request rate limit for the current window.',
+  fee_ceiling_exceeded:
+    'The caller has exceeded the maximum sponsored transaction fee ceiling for the current window.',
+  rate_limit_store_unavailable:
+    'The rate limit backing store is temporarily unavailable and requests are failing closed.',
   catalog_rate_limited: 'The caller has exceeded their cataloging rate limit.',
+  catalog_read_rate_limited: 'The caller has exceeded their catalog read rate limit.',
+  client_address_unresolved: 'The client IP address could not be resolved for rate limiting.',
   catalog_partial: 'The resource was cataloged, but some optional fields were dropped.',
   catalog_success: 'The resource was successfully cataloged.',
   invalid_resource: 'The resource payload is invalid for cataloging.',
@@ -19,6 +40,18 @@ export const LOCAL_REASONS = Object.freeze({
   request_timeout: 'The request timed out before completing.',
   submitted_outcome_unknown:
     'The settlement was submitted to the network, but timed out waiting for confirmation.',
+  idempotency_conflict: 'A settlement request with this Idempotency-Key is already in flight.',
+  idempotency_key_reused_with_different_payment:
+    'The Idempotency-Key was already used for a settlement with different payment terms.',
+  invalid_idempotency_key:
+    'The Idempotency-Key header exceeds 255 characters or contains disallowed characters.',
+  unsupported_scheme_network:
+    'The requested payment scheme or network is not supported by this facilitator.',
+  pact_scheme_not_configured: 'The pact payment scheme is not configured on this facilitator.',
+  readiness_not_configured: 'Readiness checks are not configured on this facilitator.',
+  shutdown_in_progress: 'The server is shutting down and not accepting new requests.',
+  resource_not_found: 'The requested catalog resource was not found.',
+  route_not_found: 'The requested HTTP route does not exist.',
   unsupported_network:
     'The requested network is not served by this facilitator instance, whereas invalid_network is returned when the upstream scheme does not support the network.',
 });

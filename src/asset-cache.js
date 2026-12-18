@@ -51,6 +51,8 @@ export async function buildDecimalsSimulationTx(contractId) {
  * @param {string} [options.rpcUrl] - Soroban RPC URL for fetching decimals
  * @param {number} [options.ttlMs] - cache TTL in milliseconds
  * @param {Map<string, number>} [options.preloaded] - preloaded asset decimals (e.g. native XLM = 7)
+ * @param {Function} [options.now] - clock seam (() => ms)
+ * @param {Function} [options.fetchDecimals] - async (assetId) => number; injected by tests
  */
 export function createAssetDecimalsCache({
   rpcCall = globalThis.fetch?.bind(globalThis),
@@ -61,6 +63,8 @@ export function createAssetDecimalsCache({
     ['XLM', 7],
     ['xlm', 7],
   ]),
+  now = () => Date.now(),
+  fetchDecimals: fetchDecimalsOverride,
 } = {}) {
   const cache = new Map(); // assetId -> { decimals, expiresAt }
   const pending = new Map(); // assetId -> Promise<number>
@@ -126,11 +130,10 @@ export function createAssetDecimalsCache({
    */
   async function getDecimals(assetId) {
     const normalized = normalizeAssetId(assetId);
-    const now = Date.now();
 
     // Check cache
     const cached = cache.get(normalized);
-    if (cached && cached.expiresAt > now) {
+    if (cached && cached.expiresAt > now()) {
       return cached.decimals;
     }
 
@@ -139,9 +142,10 @@ export function createAssetDecimalsCache({
       return pending.get(normalized);
     }
 
-    const promise = fetchDecimals(normalized)
+    const fetcher = fetchDecimalsOverride ?? fetchDecimals;
+    const promise = fetcher(normalized)
       .then(decimals => {
-        cache.set(normalized, { decimals, expiresAt: now + ttlMs });
+        cache.set(normalized, { decimals, expiresAt: now() + ttlMs });
         pending.delete(normalized);
         return decimals;
       })
