@@ -202,6 +202,10 @@ pinned.
 
 ### Fixed
 
+- Unchecked remote regions now start with an explicit `{ healthy: false, lastCheck: null }` status instead of an undefined object, and their first successful probe no longer emits a false `remote_recovered` event (#930).
+- A provisional catalog listing without `expires_at` is no longer treated as expired, so it stays visible and is not deleted by `pruneExpired`; listings past their expiry remain hidden and pruned (#928).
+- MCP `processBatch` now returns a `-32600` invalid-request frame for `null`, `undefined` or any non-array batch instead of throwing before validation (#931).
+- In hop-count `TRUST_PROXY` mode, a public TCP peer is treated as a direct client and its `X-Forwarded-For` is ignored; only loopback, link-local or private-network peers are counted as proxy hops (#934).
 - Explicit rejection of sub-stroop discovery amounts that truncate to zero stroops in `src/sdk/index.js` (`toStroops`): non-zero fractional values below 1 stroop (10^-7 XLM) now throw a descriptive validation error instead of silently publishing free endpoints (`amount: "0"`), while preserving explicit zero prices ('0', '0.0') and valid BigInt inputs (#697).
 - Allowlist validation for MCP tool arguments in `src/mcp/cli.js`: `search_resources` and `get_resource` validate input arguments against strict per-tool schemas (`SEARCH_RESOURCES_ALLOWLIST`, `GET_RESOURCE_ALLOWLIST`) and reject unexpected keys and disallowed array values with `McpInputError` (`isToolError: true`) before requests reach `fetchDiscovery` (#696).
 - MCP resource serialization is bounded by an explicit payload byte budget (`MAX_PAYLOAD_BYTES` = 64 KiB) and recursion depth limiter (`MAX_DEPTH` = 10) in `src/mcp/resources.js`. Pretty-printing overhead is dropped in favor of compact JSON on the stdio transport, and an explicit truncation indicator (`_truncated: true` and `[truncated]`) is cleanly embedded when the byte budget is exceeded, preventing stdio buffer stalls and call-stack exhaustion (#695).

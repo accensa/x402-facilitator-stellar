@@ -134,6 +134,28 @@ test('a hop count beyond the chain length fails closed to the peer, not to a for
   assert.deepEqual(seen, ['127.0.0.1', '127.0.0.1']);
 });
 
+test('TRUST_PROXY=1 ignores X-Forwarded-For from a direct public peer', () => {
+  const direct = {
+    socket: { remoteAddress: '203.0.113.10' },
+    headers: { 'x-forwarded-for': '198.51.100.9' },
+  };
+  assert.equal(resolveClientIp(direct, 1), '203.0.113.10');
+
+  const forgedChain = {
+    socket: { remoteAddress: '203.0.113.10' },
+    headers: { 'x-forwarded-for': '6.6.6.6, 198.51.100.9' },
+  };
+  assert.equal(resolveClientIp(forgedChain, 1), '203.0.113.10');
+});
+
+test('a hop-count peer on private infrastructure still resolves a real proxy chain', () => {
+  const req = {
+    socket: { remoteAddress: '10.0.0.5' },
+    headers: { 'x-forwarded-for': '203.0.113.7' },
+  };
+  assert.equal(resolveClientIp(req, 1), '203.0.113.7');
+});
+
 test('a two-proxy chain resolves the leftmost entry when both hops are trusted', async () => {
   const { seen, extras, rateLimiter } = observeClientIp();
 
