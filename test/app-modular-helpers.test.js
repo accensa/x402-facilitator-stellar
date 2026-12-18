@@ -38,6 +38,7 @@ describe('src/cors.js', () => {
       header: (k, v) => {
         headers[k.toLowerCase()] = v;
       },
+      getHeader: k => headers[String(k).toLowerCase()],
     };
     await hook({ headers: { origin: 'https://example.com' } }, reply);
     assert.equal(headers['access-control-allow-origin'], '*');
@@ -52,6 +53,7 @@ describe('src/cors.js', () => {
       header: (k, v) => {
         headers[k.toLowerCase()] = v;
       },
+      getHeader: k => headers[String(k).toLowerCase()],
     };
     await hook({ headers: { origin: 'https://untrusted.com' } }, reply);
     assert.equal(headers['access-control-allow-origin'], undefined);
@@ -66,6 +68,7 @@ describe('src/cors.js', () => {
       header: (k, v) => {
         headers[k.toLowerCase()] = v;
       },
+      getHeader: k => headers[String(k).toLowerCase()],
       code: c => {
         statusCode = c;
         return reply;
@@ -333,18 +336,50 @@ describe('src/payment-body.js', () => {
     assert.equal(body.errorReason, 'unsupported_network');
   });
 
-  test('readDiscoveryBody validates discovery resource payload', () => {
+  test('readDiscoveryBody validates discovery resource payload for a served network', () => {
     const validBody = {
       paymentPayload: {
         resource: { url: 'https://api.example.com', serviceName: 'test' },
       },
       paymentRequirements: { scheme: 'exact', network: 'stellar:testnet' },
     };
+    const config = { networks: ['stellar:testnet'] };
     const req = { body: validBody };
     const reply = {};
-    const res = readDiscoveryBody(req, reply);
+    const res = readDiscoveryBody(req, reply, config);
     assert.ok(res !== null);
     assert.deepEqual(res.paymentPayload, validBody.paymentPayload);
+  });
+
+  test('readDiscoveryBody rejects an unserved network with a network reason (#871)', () => {
+    const config = { networks: ['stellar:testnet'] };
+    const req = {
+      body: {
+        paymentPayload: {
+          resource: { url: 'https://api.example.com', serviceName: 'test' },
+        },
+        paymentRequirements: { scheme: 'exact', network: 'stellar:pubnet' },
+      },
+    };
+    let statusCode;
+    let sentBody;
+    const reply = {
+      code(c) {
+        statusCode = c;
+        return this;
+      },
+      send(b) {
+        sentBody = b;
+        return this;
+      },
+    };
+    const res = readDiscoveryBody(req, reply, config);
+    assert.equal(res, null);
+    assert.equal(statusCode, 400);
+    assert.deepEqual(sentBody, {
+      error: 'unsupported_network',
+      reason: 'unsupported_network',
+    });
   });
 });
 

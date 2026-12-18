@@ -48,7 +48,15 @@ export class KeyManager {
     this.refreshPromise = null;
     this.onRefresh = null;
     this.retirementGraceMs = 60_000;
-    this._install(normaliseKeys(secrets));
+    const hasSecrets =
+      secrets !== undefined &&
+      secrets !== null &&
+      !(Array.isArray(secrets) && secrets.length === 0);
+    if (hasSecrets) {
+      this._install(normaliseKeys(secrets));
+    } else if (typeof loadKeys !== 'function') {
+      throw new Error('KeyManager requires either non-empty secrets or a loadKeys function.');
+    }
   }
 
   _install(keys) {
@@ -89,11 +97,15 @@ export class KeyManager {
   }
 
   getActiveKeyIds() {
-    return [...this.getCurrent().entries.keys()];
+    const current = this.getCurrent();
+    return current ? [...current.entries.keys()] : [];
   }
 
   snapshot() {
     const state = this.getCurrent();
+    if (!state) {
+      throw new Error('KeyManager has not loaded any keys yet. Call init() or refresh() first.');
+    }
     for (const entry of state.entries.values()) entry.leases += 1;
     return {
       generation: state.generation,
@@ -105,6 +117,11 @@ export class KeyManager {
     };
   }
 
+  async init() {
+    if (this.getCurrent()) return false;
+    return this.refresh();
+  }
+
   async refresh() {
     if (!this.loadKeys) return false;
     if (this.refreshPromise) return this.refreshPromise;
@@ -114,8 +131,18 @@ export class KeyManager {
         const next = normaliseKeys(keys);
         const current = this.getCurrent();
         if (
+          current &&
           next.length === current.entries.size &&
-          next.every(({ kid }) => current.entries.has(kid))
+          next.every(({ kid, secret }) => {
+            const entry = current.entries.get(kid);
+            return (
+              entry &&
+              crypto.timingSafeEqual(
+                crypto.createHash('sha256').update(entry.secret).digest(),
+                crypto.createHash('sha256').update(secret).digest(),
+              )
+            );
+          })
         ) {
           return false;
         }
@@ -130,7 +157,11 @@ export class KeyManager {
   }
 
   start() {
-    if (!this.loadKeys || this.pollIntervalMs <= 0 || this.timer) return;
+    if (!this.loadKeys || this.timer) return;
+    if (!this.getCurrent()) {
+      this.refresh().catch(err => console.warn(`[KeyManager] refresh failed: ${err.message}`));
+    }
+    if (this.pollIntervalMs <= 0) return;
     this.timer = setInterval(() => {
       this.refresh().catch(err => console.warn(`[KeyManager] refresh failed: ${err.message}`));
     }, this.pollIntervalMs);

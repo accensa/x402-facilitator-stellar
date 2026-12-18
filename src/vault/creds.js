@@ -29,11 +29,22 @@ export function createDatabaseCredentialManager({
   let cached = null;
   let timer = null;
   let stopped = false;
+  let refreshPromise = null;
   /** @type {Set<(creds: object) => void>} */
   const listeners = new Set();
 
+  // A subscriber is a best-effort observer (pool rotation, logging, metrics):
+  // one that throws must not fail a fetch that already succeeded, nor stop the
+  // remaining subscribers from being notified (#712). The warning carries the
+  // listener's error message only — never the credentials.
   const emit = creds => {
-    for (const listener of listeners) listener(creds);
+    for (const listener of listeners) {
+      try {
+        listener(creds);
+      } catch (err) {
+        warn(`[Vault] credential subscriber failed (${err?.message ?? err}); continuing`);
+      }
+    }
   };
 
   /** How long before expiry a refresh is triggered (0 = never for static roles). */
@@ -55,6 +66,15 @@ export function createDatabaseCredentialManager({
     return cached;
   }
 
+  function refresh() {
+    if (!refreshPromise) {
+      refreshPromise = fetchOnce().finally(() => {
+        refreshPromise = null;
+      });
+    }
+    return refreshPromise;
+  }
+
   /**
    * Returns the current credentials, refreshing first when they are within the
    * renewal window. Never throws while a cached lease exists.
@@ -66,15 +86,18 @@ export function createDatabaseCredentialManager({
       if (remainingMs > refreshWindowMs(cached)) return cached;
     }
     try {
-      return await fetchOnce();
+      return await refresh();
     } catch (err) {
+      const cachedIsValid = cached && (cached.expiresAtMs === null || cached.expiresAtMs > now());
       const remainingSec = cached
         ? cached.expiresAtMs === null
           ? 'non-expiring'
           : `${Math.max(0, Math.round((cached.expiresAtMs - now()) / 1000))}s`
         : 'none';
-      warn(`[Vault] credential fetch failed (${err.message}); cached lease: ${remainingSec}`);
-      if (cached) return cached;
+      warn(
+        `[Vault] credential fetch failed (${err.message}); cached lease: ${remainingSec}; ${cachedIsValid ? 'using valid cached credentials' : 'no unexpired cached credentials'}`,
+      );
+      if (cachedIsValid) return cached;
       throw err;
     }
   }

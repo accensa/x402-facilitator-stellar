@@ -13,8 +13,42 @@ pinned.
 
 ## [Unreleased]
 
+### Security
+
+- `createJwtVerifier` and `createAuthMiddlewareWithJwt` now require non-empty `issuer` and `audience`
+  claims and refuse to start a JWT verifier without them, preventing tokens minted for another issuer
+  or audience at the same JWKS from authenticating against payment routes (#914).
+- Dependency advisories published since the last `main` build: `npm audit fix` (non-breaking updates in the
+  lockfile), and `ws` pinned to `^8.23.1` through `overrides`, which clears the five high advisories that
+  reached it through `viem` and `@x402/extensions` (memory exhaustion via unbounded pong responses). No
+  package moves a major version. Four moderate advisories remain, below the audit gate.
+
+### Fixed
+
+- CRDT rate-limit stores retry database synchronization while degraded and recover
+  automatically when connectivity returns. Vault credential refreshes are shared
+  across concurrent callers, and failed refreshes no longer return expired leases
+  (#720, #721, #722).
+
 ### Added
 
+- `GET /pactwright/exact-pacts`: a successful `exact` settlement whose requirement carries a Pactwright
+  pact id (`extra.pactwright.pactId`, set by the Pactwright seller) is recorded beside the payer, payee,
+  amount and transaction, and listed oldest first for indexers. Recording is best effort and never
+  affects the settlement; the facilitator neither validates nor derives the pact id (migration 008).
+
+- The `pact` scheme for Pactwright escrow payments (`src/pact-scheme.js`,
+  [`docs/scheme_pact_stellar.md`](docs/scheme_pact_stellar.md)): a buyer-signed
+  `pact.open` is verified (configured contract, `seller == payTo`, `cap == amount`,
+  frozen condition hash, silence policy, exactly one `buyer → pact` transfer, auth
+  tree, unused `pact_id`, seller trustline) and settled with a sponsored fee through
+  the existing `/verify` and `/settle`. `POST /pact/submit` sponsors the follow-up
+  calls (`record_verdict`, `settle`, `close_meter`, `release`, `extend_pact_ttl`) on
+  the configured contract only, under `/settle`'s API keys, rate limits and fee
+  budget. Opt in per network with `PACT_CONTRACT_ID` / `PACT_CONTRACT_ID_PUBNET`;
+  `PACT_MAX_TX_FEE_STROOPS` (default 250000) covers `open`'s storage rent. Catalog
+  listings carry a `pactwright` summary (mode, verifier, silence, refund window,
+  float). `exact` is unchanged.
 - Dynamic fee estimation from Horizon `/fee_stats`: p50/p90/p99 fee rates cached
   for 5s, a bid chosen from request priority and deadline, and a strict clamp to
   `MAX_TX_FEE_STROOPS`. Stale stats (or the protocol minimum) are used if Horizon
@@ -39,6 +73,12 @@ pinned.
   concurrently with isolated failures, responses are matched by id, and batches
   over 25 requests are refused. This replaces the previous blanket `-32600`
   rejection of arrays (#428).
+- Seller documentation stating the amount rules the discovery SDK enforces
+  (`docs/SELLER.md`): `pricing.amount` is a decimal numeric string or a BigInt
+  stroop count, JavaScript numbers are rejected before precision is lost, and
+  fractions longer than the 7-decimal `STELLAR_DECIMALS` are truncated rather
+  than rounded (#704).
+
 - Optional mTLS client-certificate authentication for outbound webhooks. A
   delivery carrying `mtls.ref` is sent with a client certificate resolved from a
   ref, over a pooled per-credential agent, and still carries the existing HMAC
@@ -111,6 +151,17 @@ pinned.
 
 ### Changed
 
+- **Behaviour change:** numeric environment variables now follow one policy
+  (#674). A value that is not plain decimal digits — `60O`, `60s`, `1e2`,
+  `12.5`, `-1`, a whitespace-only value — stops the boot with an error naming
+  the variable, the raw value and the accepted range; an absent or blank
+  variable takes the documented default. Previously `DISCOVERY_CACHE_MAX_AGE_SECONDS`
+  and `DISCOVERY_CACHE_STALE_SECONDS` silently fell back to `60`/`300` on such
+  a value, so a typo produced a cache header indistinguishable from a
+  deliberate setting, while a typo in `PORT` or the fee ceilings already failed
+  the boot. Variables read by this policy: `PORT`, `MAX_TX_FEE_STROOPS`,
+  `MAX_TX_FEE_STROOPS_PUBNET`, `PACT_MAX_TX_FEE_STROOPS`,
+  `DISCOVERY_CACHE_MAX_AGE_SECONDS`, `DISCOVERY_CACHE_STALE_SECONDS`.
 - The container runs with production semantics (#495): the image sets
   `NODE_ENV=production` and the facilitator service in `docker-compose.yml`
   pins it, so the production-only HSTS header is sent and a stray `.env` in the
@@ -133,9 +184,56 @@ pinned.
   claim in `docs/PRIVACY.md` true for shared stores (Redis,
   `RATE_LIMIT_STORE=postgres`, the CRDT store) that previously persisted the raw
   address. `IP_HASH_SECRET` overrides the derived HMAC key (#204).
+- **Behaviour change:** `KEY_MANAGER_URL` and `KEY_MANAGER_URL_PUBNET` are
+  validated at boot (#675). The URL must be absolute http(s), must not embed
+  userinfo, and must be https unless `NODE_ENV` is `development` or `test`; the
+  optional `KEY_MANAGER_ALLOWED_HOSTS` allowlist restricts which hosts it may
+  name (dot-boundary matching, so `example.com` never accepts
+  `evil-example.com`). A deployment whose key-source URL fails these rules will
+  not start until it is corrected; unset behaviour is unchanged. Errors name the
+  variable and host, never the full URL.
+- **Behaviour change:** the payment body schema now bounds the fields the
+  transport owns (#676): `paymentRequirements.scheme` is at most 32 characters,
+  `network` at most 64, `paymentPayload` at most 16 properties and
+  `paymentRequirements` at most 32, and unknown top-level keys are rejected
+  with the existing 400 shape. Unknown keys inside `paymentRequirements` and
+  inside `paymentPayload.payload` are still accepted — those are the scheme's
+  contract. A client sending an unknown top-level field will now see a 400.
 
 ### Fixed
 
+- Unchecked remote regions now start with an explicit `{ healthy: false, lastCheck: null }` status instead of an undefined object, and their first successful probe no longer emits a false `remote_recovered` event (#930).
+- A provisional catalog listing without `expires_at` is no longer treated as expired, so it stays visible and is not deleted by `pruneExpired`; listings past their expiry remain hidden and pruned (#928).
+- MCP `processBatch` now returns a `-32600` invalid-request frame for `null`, `undefined` or any non-array batch instead of throwing before validation (#931).
+- In hop-count `TRUST_PROXY` mode, a public TCP peer is treated as a direct client and its `X-Forwarded-For` is ignored; only loopback, link-local or private-network peers are counted as proxy hops (#934).
+- Explicit rejection of sub-stroop discovery amounts that truncate to zero stroops in `src/sdk/index.js` (`toStroops`): non-zero fractional values below 1 stroop (10^-7 XLM) now throw a descriptive validation error instead of silently publishing free endpoints (`amount: "0"`), while preserving explicit zero prices ('0', '0.0') and valid BigInt inputs (#697).
+- Allowlist validation for MCP tool arguments in `src/mcp/cli.js`: `search_resources` and `get_resource` validate input arguments against strict per-tool schemas (`SEARCH_RESOURCES_ALLOWLIST`, `GET_RESOURCE_ALLOWLIST`) and reject unexpected keys and disallowed array values with `McpInputError` (`isToolError: true`) before requests reach `fetchDiscovery` (#696).
+- MCP resource serialization is bounded by an explicit payload byte budget (`MAX_PAYLOAD_BYTES` = 64 KiB) and recursion depth limiter (`MAX_DEPTH` = 10) in `src/mcp/resources.js`. Pretty-printing overhead is dropped in favor of compact JSON on the stdio transport, and an explicit truncation indicator (`_truncated: true` and `[truncated]`) is cleanly embedded when the byte budget is exceeded, preventing stdio buffer stalls and call-stack exhaustion (#695).
+- Preflights for unknown routes (`OPTIONS /*`) now run the public CORS hook and return 404 with the route_not_found body, ensuring browser preflight responses carry the appropriate `Access-Control-Allow-Origin` and `Vary` CORS headers rather than failing on a bare 404 (#665).
+- JWT verification errors in `createAuthMiddlewareWithJwt` are now mapped to fixed codes (`token_expired`, `insufficient_scope`, or `invalid_token`) and logged server-side, preventing diagnostic `jose` error messages or JWKS URIs from leaking into the 401 response body or audit log (#666).
+- Every 401 response from `createAuthMiddleware` and `createAuthMiddlewareWithJwt` now includes a `WWW-Authenticate: Bearer` challenge header per RFC 9110, and the header is documented on all 401 responses in `openapi.yaml` (#667).
+- `REQUEST_TIMEOUT_MS` now bounds the catalog reads too (#671): `GET /discovery/resources` and `GET /discovery/search` race the store against the same per-request budget `/verify` and `/settle` already used, answering `{ error: 'internal_error', reason: 'internal_error' }` instead of holding the socket when the store hangs. `/verify` and `/settle` keep their existing `request_timeout` / `submitted_outcome_unknown` mappings.
+- `buildFacilitator()` returns `stop()` (#672), which stops every key manager it started, and graceful shutdown calls it. Previously the key-rotation intervals survived `SIGTERM` because nothing exposed or called `KeyManager.stop()`.
+- `validateAmount` rejects negative BigInt stroop counts (#756): `toStroops(-1n)` and a discovery declaration with a negative BigInt `pricing.amount` now raise the same `pricing.amount must not be negative` error as negative decimal strings, instead of passing a negative stroop count through to callers.
+- In `docs/AUDIT.md`, removed accidental duplicate `## Proposed Scope` heading, restoring valid markdown hierarchy and unambiguous anchor targets (#775).
+- In `eval/runner.js`, corrected nDCG@K calculation by truncating sorted ideal relevance scores to top-K (`actualScores.length`) so perfect top-K rankings against larger judgment sets yield nDCG = 1.0 without artificial IDCG denominator inflation (#774).
+- A pending idempotency claim now expires (#711): `MemoryIdempotencyStore.begin()`
+  records `claimedAt` on the claim, and a claim older than `pendingTimeoutMs`
+  (default 60s, configurable per store) is treated as abandoned and taken over
+  by the retry. Previously a process that died between `begin()` and
+  `complete()`/`fail()` answered 409 to every retry of that key for the rest of
+  its lifetime. Claims inside the window still conflict, and records without a
+  timestamp are treated as abandoned rather than blocking the key forever.
+- One throwing credential subscriber no longer fails a successful Vault fetch
+  (#712): `emit` invokes each listener in its own `try`/`catch`, warns with the
+  listener's error message (never the credentials), and continues, so the
+  remaining subscribers are still notified and `fetchOnce()` resolves with the
+  credentials it just fetched.
+- `createMultiSignerEngine` refuses an invalid `requestTimeoutMs` at
+  construction (#713): a zero, negative, fractional or non-numeric value now
+  throws `multi-signer requestTimeoutMs must be a positive integer` instead of
+  aborting every co-signer request and reporting all co-signers as failed with
+  no diagnostic. `DEFAULT_COSIGNER_TIMEOUT_MS` is unchanged.
 - `npm run env:check` now fails on the other direction of drift: a variable
   documented in `.env.example` that no code in `src/` reads. Reads that are
   computed (`env[pluralKey]`, `env[key]`, `env[k]`, `process.env[name]`) and
@@ -229,6 +327,12 @@ pinned.
   The field is dropped and the rest of the listing still lands
   (`partially landed`). A bare `&` — "Weather & tides" — is not markup and is
   unaffected.
+- The dead-letter queue operator purge now rejects an unknown `status` before it
+  reaches the database, instead of issuing a `DELETE` whose `WHERE` clause could
+  never match and silently reporting zero purged rows (#706).
+- `GET /usage` now reports zero counters — and retains every counter field,
+  including `catalog_read_rpm` — when the shared rate-limit store throws, instead
+  of dropping the fields from the JSON payload (#705).
 - Truncated fields are reported in a new `truncated` list on the
   `EXTENSION-RESPONSES` envelope and the `POST /discovery/resources` response,
   separate from `softDrops` (#219). Previously a description shortened to 200
@@ -236,6 +340,19 @@ pinned.
   as "this field was dropped" — it was not, and no such field exists. A
   truncated description now reports `truncated: ["description"]` and leaves
   `reason`'s dropped-fields list alone.
+
+- A configured API key whose secret contains a dot is no longer misrouted into
+  JWT verification: a failed JWT check now falls back to the timing-safe API key
+  comparison before answering 401, so a dotted key authenticates while a genuine
+  JWT still verifies with its keyId and scopes (#658).
+- The CORS `Access-Control-Expose-Headers` list now includes `X-Request-Id`, so
+  a browser can read the request id the facilitator sets on every response,
+  after the existing rate-limit entries (#657).
+- `readPaymentBody` no longer defaults its route to `verify`: call sites pass the
+  route explicitly and values outside `verify`/`settle` are rejected with a
+  `TypeError`, so a failed settle returns the settle failure envelope instead of
+  the verify one (#656).
+
 
 ## [0.0.1] - 2026-08-11
 

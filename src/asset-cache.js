@@ -10,6 +10,40 @@
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 /**
+ * Builds a valid unsigned Soroban transaction envelope (base64 XDR) that
+ * invokes `decimals()` on the given StrKey contract ID for `simulateTransaction` (#874).
+ *
+ * Uses `@stellar/stellar-sdk` Address and TransactionBuilder helpers rather than
+ * manual byte decoding or hand-built muxed accounts.
+ *
+ * @param {string} contractId - StrKey contract ID (leading `C`, 56 chars)
+ * @returns {Promise<string>} base64-encoded TransactionEnvelope XDR
+ */
+export async function buildDecimalsSimulationTx(contractId) {
+  const { Account, Address, Keypair, Networks, Operation, TransactionBuilder, xdr } =
+    await import('@stellar/stellar-sdk');
+  const source = new Account(Keypair.random().publicKey(), '0');
+  const contractAddress = Address.fromString(contractId).toScAddress();
+  const hostFunction = xdr.HostFunction.hostFunctionTypeInvokeContract(
+    new xdr.InvokeContractArgs({
+      contractAddress,
+      functionName: 'decimals',
+      args: [],
+    }),
+  );
+
+  const tx = new TransactionBuilder(source, {
+    fee: '100',
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(Operation.invokeHostFunction({ func: hostFunction, auth: [] }))
+    .setTimeout(30)
+    .build();
+
+  return tx.toXDR();
+}
+
+/**
  * Creates an asset decimals cache.
  *
  * @param {object} [options]
@@ -75,53 +109,16 @@ export function createAssetDecimalsCache({
       throw new Error(`Failed to fetch decimals for asset ${assetId}: ${JSON.stringify(res)}`);
     }
 
-    // Parse the simulation result to extract the decimals value
-    // The result is a VecU16 with one element (the decimals u8)
+    // Parse the simulation result to extract the decimals value.
+    // SEP-41 decimals() returns a u32 (scvU32); unwrap a single-element vec if
+    // a mock or wrapper returns one.
     const { xdr } = await import('@stellar/stellar-sdk');
-    const vec = xdr.ScVal.fromXDR(result, 'base64');
-    if (vec.switch() !== xdr.ScValType.scvVec()) {
-      throw new Error(`Unexpected decimals result type: ${vec.switch().name}`);
-    }
-    const decimalsVal = vec.vec()?.[0];
-    if (!decimalsVal || decimalsVal.switch() !== xdr.ScValType.scvU16()) {
+    const scVal = xdr.ScVal.fromXDR(result, 'base64');
+    const decimalsVal = scVal.switch() === xdr.ScValType.scvVec() ? scVal.vec()?.[0] : scVal;
+    if (!decimalsVal || decimalsVal.switch() !== xdr.ScValType.scvU32()) {
       throw new Error(`Unexpected decimals value type: ${decimalsVal?.switch()?.name}`);
     }
-    return decimalsVal.u16();
-  }
-
-  async function buildDecimalsSimulationTx(contractId) {
-    // Build a minimal transaction that calls decimals() on the contract
-    // This is a simplified version - in production you'd use the stellar-sdk
-    // to properly construct the simulation transaction
-    const { xdr, Keypair } = await import('@stellar/stellar-sdk');
-    const source = Keypair.random().publicKey(); // dummy source for simulation
-    const contractIdScVal = xdr.ScVal.scvBytes(Buffer.from(contractId, 'base64'));
-
-    const invokeHostFn = xdr.InvokeHostFn.invokeContract({
-      contractAddress: xdr.ScAddress.scAddressContract(contractIdScVal),
-      funcName: 'decimals',
-      args: [],
-    });
-
-    const tx = new xdr.Transaction({
-      sourceAccount: xdr.MuxedAccount.muxedEd25519(
-        xdr.Uint256.fromString(source.slice(1)), // simplified
-        new xdr.Uint64(0),
-      ),
-      fee: new xdr.Uint64(100),
-      seqNum: xdr.SequenceNumber.fromString('0'),
-      cond: xdr.Preconditions.precondTime({ minSeqNum: 0, minSeqAge: 0, minSeqLedgerGap: 0 }),
-      memo: xdr.Memo.memoNone(),
-      operations: [
-        new xdr.Operation({
-          body: xdr.OperationBody.invokeHostFunction(invokeHostFn),
-          sourceAccount: null,
-        }),
-      ],
-      ext: new xdr.TransactionExt(0),
-    });
-
-    return tx.toEnvelope().toXDR('base64');
+    return decimalsVal.u32();
   }
 
   /**
@@ -194,19 +191,30 @@ export function createAssetDecimalsCache({
 
   /**
    * Converts base units to human-readable amount for the asset.
+   *
+   * Exact decimal-string arithmetic throughout: no Number() or float rounding,
+   * so an 18-decimal asset keeps every digit of a large integer amount.
    */
   function fromBaseUnits(baseUnits, assetDecimals) {
     const decimals = typeof assetDecimals === 'number' ? assetDecimals : 7;
     const str = baseUnits.toString();
     const sign = str.startsWith('-') ? '-' : '';
     const clean = str.replace(/^-/, '');
+    // A 0-decimal asset has no fractional part to slice; `slice(0, -0)` would
+    // return '' and render as ".5", so whole units are formatted directly.
+    if (decimals <= 0) return /^0+$/.test(clean) ? '0' : `${sign}${clean}`;
     if (clean.length <= decimals) {
-      const padded = clean.padStart(decimals + 1, '0');
-      return `${sign}0.${padded.slice(0, -decimals)}`;
+      // Every base unit is a fraction of one unit: pad to exactly `decimals`
+      // digits, then drop the meaningless trailing zeros (#755). 5 stroops is
+      // 0.0000005, not the old 0.0.
+      const fraction = clean.padStart(decimals, '0').replace(/0+$/, '');
+      return fraction === '' ? '0' : `${sign}0.${fraction}`;
     }
     const intPart = clean.slice(0, -decimals);
-    const fracPart = clean.slice(-decimals).replace(/0+$/, '') || '0';
-    return `${sign}${intPart}.${fracPart}`;
+    const fracPart = clean.slice(-decimals).replace(/0+$/, '');
+    // Trailing zeros are trimmed from both branches, so an exact whole amount is
+    // "1", not "1.0" — and never a negative zero.
+    return fracPart === '' ? `${sign}${intPart}` : `${sign}${intPart}.${fracPart}`;
   }
 
   /**

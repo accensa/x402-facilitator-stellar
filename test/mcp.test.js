@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
+import { fileURLToPath } from 'node:url';
 import {
   createMcpClient,
   createPaymentTestServer,
@@ -23,6 +24,7 @@ import {
   createSandboxedTool,
 } from '../src/mcp/security.js';
 
+const registryPath = fileURLToPath(new URL('./fixtures/sandbox-handlers.js', import.meta.url));
 test('MCP Server Spending Controls', async t => {
   const client = createMcpClient({
     AGENT_PAYER_SECRET_KEY: getTestPayerKey(),
@@ -206,43 +208,40 @@ test('MCP Injection Guards', async t => {
 });
 
 test('MCP Sandbox Execution', async t => {
-  await t.test('executeInSandbox runs simple handler', async () => {
-    const handler = async params => ({ result: params.value * 2 });
-    const result = await executeInSandbox(handler, { value: 21 });
+  await t.test('executeInSandbox runs a registered handler', async () => {
+    const result = await executeInSandbox('double', { value: 21 }, { registryPath });
     assert.equal(result.result, 42);
   });
 
   await t.test('executeInSandbox enforces timeout', async () => {
-    const handler = async () => {
-      await new Promise(r => setTimeout(r, 1000));
-      return { done: true };
-    };
-
     await assert.rejects(
-      executeInSandbox(handler, {}, { timeoutMs: 100 }),
+      executeInSandbox('slow', {}, { registryPath, timeoutMs: 100 }),
       /timed out|execution_timeout/,
     );
   });
 
   await t.test('executeInSandbox enforces payload size limit', async () => {
-    const handler = async () => ({ data: 'x'.repeat(2000000) });
-
     await assert.rejects(
-      executeInSandbox(handler, {}, { maxPayloadSize: 1000 }),
+      executeInSandbox('bigPayload', {}, { registryPath, maxPayloadSize: 1000 }),
       /exceeds maximum size|payload_too_large/,
     );
   });
 
+  await t.test('executeInSandbox rejects an unregistered handler', async () => {
+    await assert.rejects(
+      executeInSandbox('not-a-handler', {}, { registryPath }),
+      /not.*registered|no sandbox handler/i,
+    );
+  });
+
   await t.test('createSandboxedTool validates input', async () => {
-    const handler = async params => ({ result: params.input });
-    const sandboxed = createSandboxedTool(handler, { validateInput: true });
+    const sandboxed = createSandboxedTool('echoInput', { validateInput: true, registryPath });
 
     await assert.rejects(sandboxed({ input: 'test; rm -rf /' }), /commandInjection/);
   });
 
   await t.test('createSandboxedTool allows safe input', async () => {
-    const handler = async params => ({ result: params.input });
-    const sandboxed = createSandboxedTool(handler, { validateInput: true });
+    const sandboxed = createSandboxedTool('echoInput', { validateInput: true, registryPath });
 
     const result = await sandboxed({ input: 'safe input' });
     assert.equal(result.result, 'safe input');
@@ -253,17 +252,23 @@ test('MCP Tool Audit Logging', async t => {
   await t.test('createToolAuditLogger logs execution with timing', async () => {
     const logs = [];
     const auditFn = (event, entry) => logs.push({ event, ...entry });
-    const logger = createToolAuditLogger(auditFn);
+    // Injected clock, because durationMs is a start/end pair: a real 10ms timer
+    // reports 9 when Date.now() truncates the span, which made `>= 10` fail
+    // intermittently on a loaded runner. The handler's span is now exact.
+    let clock = 1_000;
+    const logger = createToolAuditLogger(auditFn, { now: () => clock });
 
     await logger('test_tool', { input: 'test' }, async params => {
-      await new Promise(r => setTimeout(r, 10));
+      clock += 12;
       return { output: params.input };
     });
 
     assert.equal(logs.length, 1);
     assert.equal(logs[0].event, 'mcp_tool_execution');
     assert.equal(logs[0].toolName, 'test_tool');
-    assert.ok(logs[0].durationMs >= 10);
+    assert.equal(logs[0].startTime, 1_000);
+    assert.equal(logs[0].endTime, 1_012);
+    assert.equal(logs[0].durationMs, 12);
     assert.equal(logs[0].success, true);
     assert.equal(logs[0].parameters.input, 'test');
   });

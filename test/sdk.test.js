@@ -44,8 +44,9 @@ test('toStroops truncates beyond 7 decimals rather than rounding', () => {
   // Stellar's asset precision is 7 decimals; the 8th digit is dropped, not
   // rounded — rounding would invent stroops that never existed.
   assert.equal(toStroops('1.12345678'), '11234567');
-  assert.equal(toStroops('0.00000001'), '0');
+  assert.equal(toStroops('0.10000001'), '1000000');
   assert.equal(toStroops('9.99999999'), '99999999');
+  assert.throws(() => toStroops('0.00000001'), /cannot be represented in stroops/);
 });
 
 test('toStroops rejects non-numeric input with a structured message, not a SyntaxError', () => {
@@ -65,6 +66,7 @@ test('toStroops rejects number inputs (precision already lost)', () => {
 
 test('toStroops rejects negatives and missing amounts', () => {
   assert.throws(() => toStroops('-1.5'), /must not be negative/);
+  assert.throws(() => toStroops(-1n), /must not be negative/);
   assert.throws(() => toStroops(''), /required/);
   assert.throws(() => toStroops(null), /required/);
   assert.throws(() => toStroops(undefined), /required/);
@@ -117,6 +119,12 @@ test('validateDiscoveryDeclaration rejects non-numeric and over-precise amounts'
     pricing: { amount: '-1', asset: 'USDC' },
   });
   assert.ok(negative.some(e => e.includes('must not be negative')));
+
+  const negativeBigInt = validateDiscoveryDeclaration({
+    ...validDeclaration,
+    pricing: { amount: -1n, asset: 'USDC' },
+  });
+  assert.ok(negativeBigInt.some(e => e.includes('must not be negative')));
 });
 
 test('validateDiscoveryDeclaration still reports structural errors', () => {

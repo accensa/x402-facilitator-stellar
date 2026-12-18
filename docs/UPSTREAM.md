@@ -10,7 +10,7 @@ a shape and our conformance degraded without telling us."
 This document is the commitment that the drift is *watched*, not assumed away.
 The automation below is the evidence that the policy is real.
 
-<!-- upstream-baseline-sha: b1a88efb90f61e498ea1907971f4b0379a5673b8 -->
+<!-- upstream-baseline-sha: b2028c6ab75149c8baaf6bcb9195bbd74452bcdf -->
 <!-- upstream:tracked-files:start -->
 specs/schemes/exact/scheme_exact_stellar.md
 specs/schemes/exact/scheme_exact.md
@@ -32,7 +32,7 @@ the `@x402/*` packages we depend on). Two independent mechanisms watch it:
 ### Baseline
 
 The commit SHA last reviewed is recorded in the `<!-- upstream-baseline-sha: … -->`
-marker above (`b1a88efb90f61e498ea1907971f4b0379a5673b8` at time of writing).
+marker above (`b2028c6ab75149c8baaf6bcb9195bbd74452bcdf` at time of writing).
 Every drift check is a diff **against this exact commit**, so a clean run means
 "nothing we depend on changed since we last looked," not "nothing changed this
 week." Updating the baseline is a *human* act of review (below), never done by

@@ -26,10 +26,12 @@
  *      trusted, and the client IP is the entry immediately left of that
  *      boundary. `TRUST_PROXY=1` is the one-proxy case (a single ingress, an
  *      AWS ALB): the rightmost XFF entry is the proxy's own view of the
- *      caller. N must equal the real number of trusted hops. When N reaches
- *      past the leftmost entry — the chain is shorter than the operator's
- *      trust claim — resolution fails closed to the peer rather than
- *      believing a client-written leftmost entry.
+ *      caller. N must equal the real number of trusted hops. The peer counts
+ *      as a hop only when it is loopback, link-local or private-network
+ *      infrastructure; a public peer is treated as a direct client and its
+ *      XFF is ignored. When N reaches past the leftmost entry — the chain is
+ *      shorter than the operator's trust claim — resolution fails closed to
+ *      the peer rather than believing a client-written leftmost entry.
  *
  *   3. a proxy list — IPs, CIDRs, or the Express presets (loopback,
  *      linklocal, uniquelocal). The chain is walked from the peer right to
@@ -94,6 +96,13 @@ const NET_PRESETS = {
   linklocal: ['169.254.0.0/16', 'fe80::/10'],
   uniquelocal: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'],
 };
+
+/** A hop-count peer is only counted when it is local/private infrastructure. */
+const PROXY_PEER_RANGES = [
+  ...NET_PRESETS.loopback,
+  ...NET_PRESETS.linklocal,
+  ...NET_PRESETS.uniquelocal,
+];
 
 /**
  * Parses an IPv4 or IPv6 address into `{ kind, value }`, where value is a
@@ -229,9 +238,10 @@ function compileTrustList(trust) {
       throw new Error(`TRUST_PROXY list entries must be IPs, CIDRs, or presets — got "${entry}".`);
     }
     if (slash !== -1) {
-      const prefix = Number(cidr.slice(slash + 1));
+      const prefixText = cidr.slice(slash + 1);
+      const prefix = Number(prefixText);
       const max = networkKind === 6 ? 128 : 32;
-      if (!Number.isInteger(prefix) || prefix < 0 || prefix > max) {
+      if (!/^\d+$/.test(prefixText) || !Number.isInteger(prefix) || prefix > max) {
         throw new Error(
           `TRUST_PROXY list entries must be IPs, CIDRs, or presets — got "${entry}".`,
         );
@@ -317,6 +327,9 @@ export function resolveClientIp(req, trust) {
 
   if (typeof trust === 'number') {
     const hops = Math.max(0, Math.floor(trust));
+    // A hop count only describes proxies in front of us. A public peer is a
+    // direct client, so it is not consumed as a hop and its XFF is ignored.
+    if (!isProxyPeer(peer)) return peer;
     const chain = [...forwarded, peer];
     const boundary = chain.length - 1 - hops;
     // The peer counts as the first trusted hop; the client IP is the entry
@@ -339,6 +352,11 @@ export function resolveClientIp(req, trust) {
   // Every entry matched the trust list: the leftmost XFF entry is the
   // claimed client, vouched for by the whole trusted chain.
   return chain[chain.length - 1] ?? peer;
+}
+
+/** True when a hop-count peer is on loopback, link-local or private-network space. */
+function isProxyPeer(ip) {
+  return typeof ip === 'string' && PROXY_PEER_RANGES.some(cidr => ipMatchesCidr(ip, cidr));
 }
 
 /**

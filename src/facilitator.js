@@ -5,6 +5,7 @@
  */
 import { x402Facilitator } from '@x402/core/facilitator';
 import { ExactStellarScheme } from '@x402/stellar/exact/facilitator';
+import { PactStellarScheme } from './pact-scheme.js';
 import { createEd25519Signer } from '@x402/stellar';
 import { TESTNET, PUBNET } from './config.js';
 import { signerMetrics } from './metrics.js';
@@ -12,6 +13,7 @@ import { KeyManager } from './key-manager.js';
 import { createFeeEstimator } from './horizon-client.js';
 import { createMultiSignerEngine } from './multi-signer.js';
 import { createAssetDecimalsCache } from './asset-cache.js';
+import { StrKey } from '@stellar/stellar-sdk';
 
 async function loadRemoteKeys(url, timeoutMs = keySourceTimeoutMs()) {
   let response;
@@ -24,7 +26,24 @@ async function loadRemoteKeys(url, timeoutMs = keySourceTimeoutMs()) {
     throw err;
   }
   if (!response.ok) throw new Error(`key source returned HTTP ${response.status}`);
-  const body = await response.json();
+  // A proxy or captive portal can answer 200 with an HTML error page. Calling
+  // `response.json()` blindly then threw bare `Unexpected token '<'`, naming
+  // neither the source nor the status — useless in an operator's log (#659).
+  // Check the media type first and wrap the parse, naming the URL and content
+  // type; the parse message is not reused because it can quote the body.
+  const contentType = response.headers?.get?.('content-type') ?? '';
+  const mediaType = contentType.split(';')[0].trim().toLowerCase();
+  if (mediaType !== 'application/json' && !mediaType.endsWith('+json')) {
+    throw new Error(
+      `key source ${url} returned non-JSON content type "${contentType || 'none'}" (expected application/json)`,
+    );
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error(`key source ${url} returned invalid JSON (content type "${contentType}")`);
+  }
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     throw new Error('key source payload invalid: missing "keys" field');
   }
@@ -33,6 +52,26 @@ async function loadRemoteKeys(url, timeoutMs = keySourceTimeoutMs()) {
   }
   if (body.keys.length === 0) {
     throw new Error('key source payload invalid: "keys" must be non-empty');
+  }
+  for (let index = 0; index < body.keys.length; index++) {
+    const entry = body.keys[index];
+    if (typeof entry === 'string') {
+      if (!StrKey.isValidEd25519SecretSeed(entry)) {
+        throw new Error(`key source payload invalid: keys[${index}] has an invalid secret seed`);
+      }
+      continue;
+    }
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(
+        `key source payload invalid: keys[${index}] must be a string or an object with "secret"`,
+      );
+    }
+    if (!Object.prototype.hasOwnProperty.call(entry, 'secret')) {
+      throw new Error(`key source payload invalid: keys[${index}].secret is required`);
+    }
+    if (typeof entry.secret !== 'string' || !StrKey.isValidEd25519SecretSeed(entry.secret)) {
+      throw new Error(`key source payload invalid: keys[${index}].secret is invalid`);
+    }
   }
   return body.keys;
 }
@@ -106,7 +145,17 @@ export function buildFacilitator(config) {
         feeBumpSigner,
         selectSigner,
       });
-      return { scheme };
+      // The `pact` scheme is offered only where a pact contract is configured.
+      const pactScheme = netConfig.pactContractId
+        ? new PactStellarScheme(signersForScheme, {
+            pactContracts: { [network]: netConfig.pactContractId },
+            rpcConfig: netConfig.rpcUrl ? { url: netConfig.rpcUrl } : undefined,
+            maxTransactionFeeStroops: netConfig.pactMaxTransactionFeeStroops,
+            feeBumpSigner,
+            selectSigner,
+          })
+        : null;
+      return { scheme, pactScheme };
     };
 
     const initial = keyManager.snapshot();
@@ -122,12 +171,42 @@ export function buildFacilitator(config) {
         entry => entry.signer.address,
       );
       facilitator.register(network, next.scheme);
+      if (next.pactScheme) facilitator.register(network, next.pactScheme);
     };
     keyManager.start();
     facilitator.register(network, schemes[network].scheme);
+    if (schemes[network].pactScheme) facilitator.register(network, schemes[network].pactScheme);
   }
 
-  return { facilitator, signers, feeBumpSigners, keyManagers, feeEstimators, schemes, assetCaches };
+  return {
+    facilitator,
+    signers,
+    feeBumpSigners,
+    keyManagers,
+    feeEstimators,
+    schemes,
+    assetCaches,
+    /**
+     * Stops every KeyManager this build started (#672).
+     *
+     * Each manager with a key source and a poll interval installed a timer in
+     * `start()`; without this, shutdown closed the app and the tracer while the
+     * rotation intervals kept running. KeyManager.stop() is itself a no-op for a
+     * manager that never started and for a second call, so this is safe to call
+     * twice and covers every network, not just the first. A manager that fails
+     * to stop must not prevent the others from stopping: shutdown still has to
+     * finish.
+     */
+    stop() {
+      for (const keyManager of Object.values(keyManagers)) {
+        try {
+          keyManager?.stop?.();
+        } catch (err) {
+          console.warn(`[Facilitator] failed to stop key manager: ${err.message}`);
+        }
+      }
+    },
+  };
 }
 
 /**

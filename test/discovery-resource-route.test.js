@@ -402,3 +402,81 @@ describe('CORS posture for the single-resource routes', () => {
     }
   });
 });
+
+describe('POST /discovery/resources network allowlist (#871)', () => {
+  function discoveryBody(network) {
+    return {
+      paymentPayload: {
+        x402Version: 2,
+        scheme: 'exact',
+        network,
+        resource: { url: 'https://api.example.com/weather', description: 'Weather API' },
+        extensions: {
+          bazaar: {
+            info: {
+              input: { type: 'http', method: 'GET' },
+              output: { type: 'json' },
+            },
+            schema: { type: 'object' },
+          },
+        },
+      },
+      paymentRequirements: {
+        scheme: 'exact',
+        network,
+        asset: 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
+        amount: '1000',
+        payTo: 'GCALKSGAZRJLSUEJT3M5W6LN4R7XQOLIRCOS6ZA6EDZVTZDBIIPPFKJ6',
+      },
+    };
+  }
+
+  test('rejects an unserved network with 400 unsupported_network before touching catalog', async () => {
+    let upserted = 0;
+    const catalog = stubCatalog({
+      upsertResource: async resource => {
+        upserted++;
+        return resource;
+      },
+    });
+    const app = await serve({
+      catalog,
+      config: testConfig({ networks: ['stellar:testnet'] }),
+    });
+    try {
+      const res = await app.post('/discovery/resources', discoveryBody('stellar:pubnet'));
+      assert.equal(res.status, 400);
+      const body = await res.json();
+      assert.deepEqual(body, {
+        error: 'unsupported_network',
+        reason: 'unsupported_network',
+      });
+      assert.equal(upserted, 0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('accepts and registers a resource on a served network', async () => {
+    let upserted = 0;
+    const catalog = stubCatalog({
+      upsertResource: async resource => {
+        upserted++;
+        return resource;
+      },
+    });
+    const app = await serve({
+      catalog,
+      config: testConfig({ networks: ['stellar:testnet'] }),
+    });
+    try {
+      const res = await app.post('/discovery/resources', discoveryBody('stellar:testnet'));
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.ok, true);
+      assert.equal(upserted, 1);
+    } finally {
+      await app.close();
+    }
+  });
+});

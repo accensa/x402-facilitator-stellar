@@ -14,24 +14,91 @@
  */
 
 /**
+ * Per-store set of dead-letter row IDs whose `publish(row.payload)` already
+ * succeeded but whose `markResolved(row.id)` threw. Keyed by store instance
+ * via WeakMap so each store gets isolated in-memory bookkeeping without
+ * leaking memory when a store is discarded.
+ *
+ * When a subsequent attempt sees an ID in this set, it skips `publish` and
+ * retries only `markResolved`, preventing duplicate delivery of an already-
+ * accepted event (#875).
+ */
+const pendingResolveByStore = new WeakMap();
+
+function getPendingResolveSet(dlq) {
+  if (!dlq || (typeof dlq !== 'object' && typeof dlq !== 'function')) {
+    return null;
+  }
+  let set = pendingResolveByStore.get(dlq);
+  if (!set) {
+    set = new Set();
+    pendingResolveByStore.set(dlq, set);
+  }
+  return set;
+}
+
+/**
  * Attempts one redelivery of a dead-lettered record. Shared by the background
- * poll loop and the operator API's manual "replay now" action so both paths
- * mark state identically.
+ * poll loop and the operator API's manual "replay now" action.
+ *
+ * The two callers are deliberately not identical on failure: an automated
+ * retry consumes the message's retry budget (`markRetryFailed` increments
+ * `dlq_attempts` and schedules the next backoff), while an operator-initiated
+ * replay is an out-of-band probe that must not advance that budget. A manual
+ * failure therefore leaves `dlq_attempts`, `next_retry_at` and `status`
+ * untouched, so repeated replays cannot drive a near-limit message into
+ * `exhausted` and the scheduled worker still owns the automated backoff.
+ *
+ * Publish failure and resolution bookkeeping failure are kept separate: once
+ * `publish` returns, a failing `markResolved` records the row ID in memory,
+ * logs a warning, and avoids calling `markRetryFailed`. Later attempts for
+ * that row retry only `markResolved` without publishing again.
  *
  * @param {object} options
  * @param {import('./store.js').DeadLetterStore} options.dlq
  * @param {object} row - a row from claimDue()/get(), carrying id and payload
  * @param {(record: object) => Promise<unknown>} options.publish
  * @param {object} [options.retryOptions] - maxDlqAttempts/baseBackoffMs, see markRetryFailed
- * @returns {Promise<{delivered: boolean, error?: string}>}
+ * @param {boolean} [options.isManual=false] - operator replay: do not touch the retry budget
+ * @param {(msg: string) => void} [options.log]
+ * @returns {Promise<{delivered: boolean, resolved?: boolean, error?: string}>}
  */
-export async function attemptRedelivery({ dlq, row, publish, retryOptions }) {
+export async function attemptRedelivery({
+  dlq,
+  row,
+  publish,
+  retryOptions,
+  isManual = false,
+  log = () => {},
+} = {}) {
+  const pendingResolve = getPendingResolveSet(dlq);
+  const alreadyPublished = row?.id !== undefined && Boolean(pendingResolve?.has(row.id));
+  let published = alreadyPublished;
+
   try {
-    await publish(row.payload);
+    if (!published) {
+      await publish(row.payload);
+      published = true;
+    }
     await dlq.markResolved(row.id);
+    if (row?.id !== undefined) {
+      pendingResolve?.delete(row.id);
+    }
     return { delivered: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    if (published) {
+      if (row?.id !== undefined) {
+        pendingResolve?.add(row.id);
+      }
+      log(
+        `[DLQ] markResolved failed after publish for message ${row?.message_id ?? row?.id}; skipping retry-failure bookkeeping and will retry resolution only: ${message}`,
+      );
+      return { delivered: true, resolved: false, error: message };
+    }
+    if (isManual) {
+      return { delivered: false, error: message };
+    }
     await dlq.markRetryFailed(row.id, message, retryOptions);
     return { delivered: false, error: message };
   }
@@ -49,7 +116,7 @@ export async function attemptRedelivery({ dlq, row, publish, retryOptions }) {
  * @param {number} [options.batchSize]
  * @param {number} [options.leaseMs]
  * @param {(msg: string) => void} [options.log]
- * @returns {Promise<{claimed: number, resolved: number, failed: number, depth: {pending: number, exhausted: number, resolved: number, discarded: number}}>}
+ * @returns {Promise<{claimed: number, resolved: number, failed: number, depth: {pending: number, exhausted: number, resolved: number, discarded: number} | null, pollFailed?: boolean, countError?: string}>}
  */
 export async function pollDlqOnce({
   dlq,
@@ -65,7 +132,7 @@ export async function pollDlqOnce({
     rows = await dlq.claimDue({ limit: batchSize, leaseMs });
   } catch (err) {
     log(`[DLQ] poll failed: ${err.message}`);
-    return { claimed: 0, resolved: 0, failed: 0, depth: null };
+    return { claimed: 0, resolved: 0, failed: 0, depth: null, pollFailed: true };
   }
 
   let resolved = 0;
@@ -76,9 +143,12 @@ export async function pollDlqOnce({
       row,
       publish,
       retryOptions: { maxDlqAttempts, baseBackoffMs },
+      log,
     });
     if (result.delivered) {
-      resolved++;
+      if (result.resolved !== false) {
+        resolved++;
+      }
     } else {
       failed++;
       log(
@@ -87,8 +157,14 @@ export async function pollDlqOnce({
     }
   }
 
-  const depth = await dlq.countByStatus().catch(() => null);
-  return { claimed: rows.length, resolved, failed, depth };
+  let depth = null;
+  let countError = null;
+  try {
+    depth = await dlq.countByStatus();
+  } catch (err) {
+    countError = err instanceof Error ? err.message : String(err);
+  }
+  return { claimed: rows.length, resolved, failed, depth, ...(countError ? { countError } : {}) };
 }
 
 /**
@@ -97,11 +173,16 @@ export async function pollDlqOnce({
  * most once per breach (it resets once depth drops back under threshold) so a
  * stuck queue does not spam the sink every poll interval.
  *
+ * When `countByStatus` fails on a tick where `claimDue` succeeded, the worker
+ * logs one warning for the count outage, marks the depth gauge stale
+ * (`{ status, value: NaN, stale: true }`), and keeps evaluating the alert
+ * threshold against the last known depth (#876).
+ *
  * @param {object} options - same as pollDlqOnce, plus:
  * @param {number} [options.intervalMs]
  * @param {number} [options.alertThreshold] - 0 disables the check
  * @param {(depth: {pending: number, exhausted: number}) => void} [options.onAlert]
- * @param {(gauge: {status: string, value: number}) => void} [options.onDepth] - metrics sink
+ * @param {(gauge: {status: string, value: number, stale?: boolean}) => void} [options.onDepth] - metrics sink
  */
 export function startDlqWorker({
   intervalMs = 10_000,
@@ -117,25 +198,45 @@ export function startDlqWorker({
   let running = false;
   let stopped = false;
   let alerting = false;
+  let lastKnownDepth = null;
+  let countFailed = false;
+
+  const checkThreshold = depth => {
+    if (alertThreshold <= 0 || !depth) return;
+    const actionable = depth.pending + depth.exhausted;
+    if (actionable > alertThreshold && !alerting) {
+      alerting = true;
+      onAlert(depth);
+    } else if (actionable <= alertThreshold) {
+      alerting = false;
+    }
+  };
 
   const tick = async () => {
     if (stopped) return;
     try {
-      const { depth } = await pollDlqOnce(pollOptions);
-      if (!depth) return;
+      const { depth, pollFailed, countError } = await pollDlqOnce(pollOptions);
+      if (pollFailed) return;
 
-      onDepth?.({ status: 'pending', value: depth.pending });
-      onDepth?.({ status: 'exhausted', value: depth.exhausted });
-
-      if (alertThreshold > 0) {
-        const actionable = depth.pending + depth.exhausted;
-        if (actionable > alertThreshold && !alerting) {
-          alerting = true;
-          onAlert(depth);
-        } else if (actionable <= alertThreshold) {
-          alerting = false;
-        }
+      if (depth) {
+        lastKnownDepth = depth;
+        countFailed = false;
+        onDepth?.({ status: 'pending', value: depth.pending });
+        onDepth?.({ status: 'exhausted', value: depth.exhausted });
+        checkThreshold(depth);
+        return;
       }
+
+      if (!countFailed) {
+        countFailed = true;
+        pollOptions.log?.(
+          `[DLQ] depth count failed: ${countError ?? 'unknown error'}; gauge marked stale`,
+        );
+      }
+
+      onDepth?.({ status: 'pending', value: NaN, stale: true });
+      onDepth?.({ status: 'exhausted', value: NaN, stale: true });
+      checkThreshold(lastKnownDepth);
     } catch (err) {
       pollOptions.log?.(`[DLQ] loop error: ${err.message}`);
     }

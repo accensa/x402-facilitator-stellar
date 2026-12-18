@@ -40,25 +40,68 @@ class JwksCache {
 }
 
 const jwksCache = new JwksCache();
+/** Map of jwksUri => in-flight Promise<JwksSet> */
+const jwksInFlight = new Map();
+
+function hasNonEmptyClaim(value) {
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) {
+    return value.length > 0 && value.every(v => typeof v === 'string' && v.trim().length > 0);
+  }
+  return false;
+}
 
 export function createJwtVerifier(jwksUri, options = {}) {
   const { issuer = null, audience = null, clockTolerance = 30, requiredScopes = [] } = options;
 
+  if (!hasNonEmptyClaim(issuer)) {
+    throw new Error('JWT verifier requires a non-empty issuer');
+  }
+  if (!hasNonEmptyClaim(audience)) {
+    throw new Error('JWT verifier requires a non-empty audience');
+  }
+
   async function verifyToken(token) {
     let jwks = jwksCache.get(jwksUri);
     if (!jwks) {
-      jwks = createRemoteJWKSet(new URL(jwksUri), {
-        cacheMaxAge: JWKS_CACHE_TTL_MS,
-        cooldownDuration: JWKS_CACHE_TTL_MS,
-      });
-      jwksCache.set(jwksUri, jwks);
+      // Single-flight: a burst that misses the TTL shares one construction
+      // per JWKS URI instead of building one remote set per request (#679).
+      let construction = jwksInFlight.get(jwksUri);
+      if (!construction) {
+        construction = (async () => {
+          const jwksResult = createRemoteJWKSet(new URL(jwksUri), {
+            cacheMaxAge: JWKS_CACHE_TTL_MS,
+            cooldownDuration: JWKS_CACHE_TTL_MS,
+          });
+          jwksCache.set(jwksUri, jwksResult);
+          return jwksResult;
+        })();
+        // Register before awaiting, so every concurrent caller sees this
+        // attempt instead of starting its own.
+        jwksInFlight.set(jwksUri, construction);
+
+        // Settle-time cleanup: a rejection must not be cached, so a call after
+        // a failed construction retries instead of awaiting a dead promise.
+        construction
+          .finally(() => {
+            if (jwksInFlight.get(jwksUri) === construction) jwksInFlight.delete(jwksUri);
+          })
+          .catch(() => {});
+      }
+
+      // Use the resolver this attempt built: a second cache lookup could miss
+      // it if other cold URIs evicted the entry before this continuation ran.
+      jwks = await construction;
+      if (!jwks) {
+        throw new Error('JWKS fetch did not populate cache');
+      }
     }
 
     const verifyOptions = {
       clockTolerance,
+      issuer,
+      audience,
     };
-    if (issuer) verifyOptions.issuer = issuer;
-    if (audience) verifyOptions.audience = audience;
 
     const { payload } = await jwtVerify(token, jwks, verifyOptions);
     return payload;
@@ -106,6 +149,7 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
     const authHeader = req.headers.authorization;
     if (!authHeader) {
       audit('auth_failure', { actor: `ip:${req.ip}`, reason: 'missing_auth_header' });
+      reply.header?.('WWW-Authenticate', 'Bearer');
       return reply.code(401).send({
         isValid: false,
         invalidReason: 'missing_auth_header',
@@ -128,19 +172,43 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
           req.jwtPayload = payload;
           return;
         } catch (err) {
-          audit('auth_failure', { actor: `ip:${req.ip}`, reason: err.message });
-          return reply.code(401).send({
+          console.error(
+            `[Auth] JWT verification failed: ${err.code ?? err.name ?? 'Error'}: ${err.message}`,
+          );
+          let reason = 'invalid_token';
+          if (err.code === 'ERR_JWT_EXPIRED') {
+            reason = 'token_expired';
+          } else if (err.message && err.message.startsWith('missing_required_scope')) {
+            reason = 'insufficient_scope';
+          }
+
+          const failure = {
             isValid: false,
-            invalidReason: err.message,
+            invalidReason: reason,
             invalidMessage: 'unauthorized',
-            reason: err.message,
-          });
+            reason,
+          };
+          if (apiKeys.length > 0) {
+            const keyResult = verifyApiKey(authHeader, apiKeys);
+            if (keyResult.valid) {
+              const keyId = keyResult.keyId;
+              if (req.span) req.span.keyId = keyId;
+              req.keyId = keyId.toUpperCase();
+              return;
+            }
+            failure.invalidReason = keyResult.reason;
+            failure.reason = keyResult.reason;
+          }
+          audit('auth_failure', { actor: `ip:${req.ip}`, reason: failure.reason });
+          reply.header?.('WWW-Authenticate', 'Bearer');
+          return reply.code(401).send(failure);
         }
       }
 
       const result = verifyApiKey(authHeader, apiKeys);
       if (!result.valid) {
         audit('auth_failure', { actor: `ip:${req.ip}`, reason: result.reason });
+        reply.header?.('WWW-Authenticate', 'Bearer');
         return reply.code(401).send({
           isValid: false,
           invalidReason: result.reason,
@@ -157,6 +225,7 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
     const result = verifyApiKey(authHeader, apiKeys);
     if (!result.valid) {
       audit('auth_failure', { actor: `ip:${req.ip}`, reason: result.reason });
+      reply.header?.('WWW-Authenticate', 'Bearer');
       return reply.code(401).send({
         isValid: false,
         invalidReason: result.reason,
@@ -171,6 +240,7 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
 
   async function requireApiKeyStrict(req, reply) {
     if (apiKeys.length === 0 && !jwtVerifier) {
+      reply.header?.('WWW-Authenticate', 'Bearer');
       return reply.code(401).send({
         isValid: false,
         invalidReason: 'open_mode_usage_forbidden',
