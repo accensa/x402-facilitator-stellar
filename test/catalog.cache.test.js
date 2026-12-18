@@ -814,3 +814,23 @@ test('every catalog write path announces itself to peer replicas', async t => {
     }
   });
 });
+
+test('withSearchCache caches repeated search calls with the same params (#970)', async () => {
+  let calls = 0;
+  const payload = { items: [{ resource: 'https://example.com/api' }], total: 1 };
+  const store = {
+    async search() {
+      calls += 1;
+      return payload;
+    },
+  };
+
+  const cached = withSearchCache(store);
+  const params = { query: 'weather', limit: 10, offset: 0 };
+  const first = await cached.search(params);
+  const second = await cached.search(params);
+
+  assert.equal(calls, 1);
+  assert.strictEqual(first, payload);
+  assert.strictEqual(second, first);
+});
