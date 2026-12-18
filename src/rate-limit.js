@@ -23,6 +23,7 @@
  * does not accumulate uncounted spend.
  */
 import net from 'node:net';
+import { DEFAULT_MAX_TX_FEE_STROOPS } from './config.js';
 import { MemoryStore } from './rate-limit-store.js';
 import { ipMatchesCidr } from './trust-proxy.js';
 
@@ -58,8 +59,39 @@ export class RateLimiter {
         throw new Error(`RATE_LIMIT_ALLOWLIST entries must be IPs or CIDRs — got "${entry}".`);
       }
     }
+    this._perNetworkMaxFee = new Map();
+    if (config.perNetwork !== undefined && config.perNetwork !== null) {
+      for (const [network, netConfig] of Object.entries(config.perNetwork)) {
+        const cap = netConfig?.maxTransactionFeeStroops;
+        if (!Number.isSafeInteger(cap) || cap <= 0) {
+          throw new Error(
+            `RateLimiter: perNetwork["${network}"].maxTransactionFeeStroops must be a positive integer, got ${JSON.stringify(cap)}.`,
+          );
+        }
+        this._perNetworkMaxFee.set(network, cap);
+      }
+    }
+    // Derived at boot from the same default resolveConfig / facilitator.js uses
+    // (DEFAULT_MAX_TX_FEE_STROOPS), raised to the largest configured network cap
+    // if any network allows higher fees so an unmapped check never under-reserves (#869).
+    this._defaultMaxFeeStroops = Math.max(
+      DEFAULT_MAX_TX_FEE_STROOPS,
+      ...this._perNetworkMaxFee.values(),
+    );
     this._sweepInterval = null;
     this._startSweepInterval();
+  }
+
+  /**
+   * Resolves the worst-case fee reservation in stroops for a settlement check.
+   * Uses the network's configured cap when present, otherwise the boot-derived
+   * default (never a hardcoded magic number invented at request time).
+   */
+  _resolveMaxFeeStroops(network) {
+    if (network && this._perNetworkMaxFee.has(network)) {
+      return this._perNetworkMaxFee.get(network);
+    }
+    return this._defaultMaxFeeStroops;
   }
 
   /** Late-bound so createApp can hand the limiter the app's audit sink. */
@@ -247,10 +279,8 @@ export class RateLimiter {
     }
 
     // Check fee limit with maxTransactionFeeStroops reservation
-    // Use the network's max fee to conservatively reserve the worst-case cost
-    const maxFee = network
-      ? (this.config.perNetwork?.[network]?.maxTransactionFeeStroops ?? 50000)
-      : 50000;
+    // Use the network's configured max fee to conservatively reserve the worst-case cost
+    const maxFee = this._resolveMaxFeeStroops(network);
     const feeCheck = await this._check(ownerId, 'fee', 86400, limits.feeSpd, maxFee);
     if (!feeCheck.allowed) {
       return { ...feeCheck, reason: feeCheck.reason || 'fee_ceiling_exceeded' };

@@ -1,7 +1,7 @@
 /**
  * Request body validation, schema definitions, and payload extraction for payment and discovery routes.
  */
-import { validatePaymentBody, validatePaymentFields } from './request-validation.js';
+import { validatePaymentBody } from './request-validation.js';
 
 /** 256kb body cap, carried over unchanged from the Express transport. */
 export const BODY_LIMIT_BYTES = 256 * 1024;
@@ -112,9 +112,10 @@ export function readPaymentBody(req, reply, config, route) {
  *
  * @param {import('fastify').FastifyRequest} req
  * @param {import('fastify').FastifyReply} reply
+ * @param {{networks: string[]}} config
  * @returns {{ paymentPayload: object, paymentRequirements: object } | null}
  */
-export function readDiscoveryBody(req, reply) {
+export function readDiscoveryBody(req, reply, config) {
   let result;
   if (req.validationError) {
     const detail = Array.isArray(req.validationError.validation)
@@ -128,12 +129,12 @@ export function readDiscoveryBody(req, reply) {
         : (req.validationError.message ?? 'invalid request body'),
     };
   } else {
-    result = validatePaymentFields(req.body);
+    result = validatePaymentBody(req.body, config);
   }
 
   if (!result.valid) {
     reply.code(400).send({
-      error: 'invalid_resource',
+      error: result.reason === 'unsupported_network' ? 'unsupported_network' : 'invalid_resource',
       reason: result.reason,
     });
     return null;

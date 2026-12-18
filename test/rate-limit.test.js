@@ -465,3 +465,76 @@ test('getUsage never rejects when the store is unreachable', async t => {
   const usage = await limiter.getUsage('K');
   assert.equal(usage.limits.verify_rpm, DEFAULT_LIMITS.verifyRpm);
 });
+
+// ---------------------------------------------------------------------------
+// Per-network fee reservation caps (#869)
+// ---------------------------------------------------------------------------
+
+test('checkSettle reserves exact configured cap above and below 50,000 stroops (#869)', async t => {
+  const limiter = newLimiter(t, {
+    global: { feeSpd: 75000 },
+    perNetwork: {
+      'stellar:testnet': { maxTransactionFeeStroops: 10000 },
+      'stellar:pubnet': { maxTransactionFeeStroops: 80000 },
+    },
+  });
+  const req = { keyId: 'K' };
+
+  // Cap below 50,000 (10,000): fits well under 75,000 ceiling.
+  assert.equal((await limiter.checkSettle(req, 'stellar:testnet')).allowed, true);
+  await limiter.recordSettle(req, 65000);
+  // 65,000 spent + 10,000 reservation === 75,000 -> still allowed.
+  assert.equal((await limiter.checkSettle(req, 'stellar:testnet')).allowed, true);
+  await limiter.recordSettle(req, 1);
+  // 65,001 spent + 10,000 reservation > 75,000 -> refused.
+  assert.equal((await limiter.checkSettle(req, 'stellar:testnet')).reason, 'fee_ceiling_exceeded');
+
+  // Cap above 50,000 (80,000): must refuse even with 0 spent against a 75,000 ceiling
+  // (a hardcoded 50,000 fallback would have allowed this and breached the ceiling).
+  const req2 = { keyId: 'K2' };
+  const highRes = await limiter.checkSettle(req2, 'stellar:pubnet');
+  assert.equal(highRes.allowed, false);
+  assert.equal(highRes.reason, 'fee_ceiling_exceeded');
+
+  // With a ceiling >= 80,000, the 80,000-cap network is allowed once, then refused.
+  const higherLimiter = newLimiter(t, {
+    global: { feeSpd: 100000 },
+    perNetwork: {
+      'stellar:pubnet': { maxTransactionFeeStroops: 80000 },
+    },
+  });
+  assert.equal((await higherLimiter.checkSettle(req2, 'stellar:pubnet')).allowed, true);
+  await higherLimiter.recordSettle(req2, 20001);
+  // 20,001 + 80,000 > 100,000 -> refused.
+  assert.equal(
+    (await higherLimiter.checkSettle(req2, 'stellar:pubnet')).reason,
+    'fee_ceiling_exceeded',
+  );
+});
+
+test('RateLimiter rejects a perNetwork entry with missing or invalid fee cap at boot (#869)', () => {
+  for (const badCap of [undefined, null, 0, -100, 1.5, '50000', NaN]) {
+    assert.throws(
+      () =>
+        new RateLimiter({
+          global: DEFAULT_LIMITS,
+          keys: {},
+          perNetwork: { 'stellar:testnet': { maxTransactionFeeStroops: badCap } },
+        }),
+      /maxTransactionFeeStroops must be a positive integer/,
+    );
+  }
+});
+
+test('unmapped network derives fallback from the largest configured cap (#869)', async t => {
+  const limiter = newLimiter(t, {
+    global: { feeSpd: 75000 },
+    perNetwork: {
+      'stellar:pubnet': { maxTransactionFeeStroops: 80000 },
+    },
+  });
+  // Fallback is max(DEFAULT_MAX_TX_FEE_STROOPS, 80000) = 80000, so it never under-reserves.
+  const res = await limiter.checkSettle({ keyId: 'K' }, 'stellar:unknown');
+  assert.equal(res.allowed, false);
+  assert.equal(res.reason, 'fee_ceiling_exceeded');
+});
