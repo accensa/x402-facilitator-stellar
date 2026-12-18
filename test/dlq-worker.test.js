@@ -14,7 +14,13 @@
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { attemptRedelivery, startDlqWorker, pollDlqOnce } from '../src/dlq/worker.js';
+import {
+  attemptRedelivery,
+  startDlqWorker,
+  pollDlqOnce,
+  DEFAULT_DLQ_BATCH_SIZE,
+  DEFAULT_DLQ_LEASE_MS,
+} from '../src/dlq/worker.js';
 
 const log = () => {};
 
@@ -407,5 +413,135 @@ describe('markResolved failure after publish does not redeliver (#875)', () => {
     assert.equal(res2.delivered, true);
     assert.equal(publishCalls, 1, 'second attempt skips publish and only marks resolved');
     assert.equal(markRetryFailedCalls, 0);
+  });
+});
+
+describe('pollDlqOnce lease-bounded batch delivery (#868)', () => {
+  test('defaults to a bounded batch size smaller than 50 under the 60s lease', async () => {
+    assert.equal(DEFAULT_DLQ_BATCH_SIZE, 10);
+    assert.equal(DEFAULT_DLQ_LEASE_MS, 60_000);
+
+    let capturedClaim = null;
+    const store = makeStore({
+      claimDue: async opts => {
+        capturedClaim = opts;
+        return [];
+      },
+    });
+
+    await pollDlqOnce({ dlq: store, publish, log });
+    assert.deepStrictEqual(capturedClaim, {
+      limit: DEFAULT_DLQ_BATCH_SIZE,
+      leaseMs: DEFAULT_DLQ_LEASE_MS,
+    });
+  });
+
+  test('slow receiver stops before lease expiry so a competing replica never double-claims or double-delivers', async () => {
+    let clock = 0;
+    const now = () => clock;
+
+    // Lease-enforcing in-memory DLQ store mirroring DeadLetterStore.claimDue.
+    const rows = Array.from({ length: 6 }, (_, i) => ({
+      id: i + 1,
+      message_id: `msg-${i + 1}`,
+      payload: { id: `msg-${i + 1}` },
+      status: 'pending',
+      dlq_attempts: 0,
+      claimed_at: null,
+    }));
+
+    const store = {
+      claimDue: async ({ limit, leaseMs }) => {
+        const eligible = rows
+          .filter(
+            r =>
+              r.status === 'pending' && (r.claimed_at === null || r.claimed_at < clock - leaseMs),
+          )
+          .slice(0, limit);
+        for (const r of eligible) {
+          r.claimed_at = clock;
+        }
+        return eligible.map(r => ({ ...r }));
+      },
+      markResolved: async id => {
+        const row = rows.find(r => r.id === id);
+        if (row) {
+          row.status = 'resolved';
+          row.claimed_at = null;
+        }
+      },
+      markRetryFailed: async () => {},
+      countByStatus: async () => ({
+        pending: rows.filter(r => r.status === 'pending').length,
+        exhausted: 0,
+        resolved: rows.filter(r => r.status === 'resolved').length,
+        discarded: 0,
+      }),
+    };
+
+    const leaseMs = 100;
+    const deliveredIds = [];
+    const logs = [];
+    const slowPublish = async payload => {
+      // Simulate a 35ms delivery; 6 rows serially would take 210ms (> 100ms lease).
+      clock += 35;
+      // Verify no competing replica can claim rows mid-delivery while the lease holds.
+      const stolen = await store.claimDue({ limit: 10, leaseMs });
+      assert.equal(stolen.length, 0, 'no in-flight row may be re-claimed before lease expiry');
+      deliveredIds.push(payload.id);
+    };
+
+    // Cycle 1 (worker A): claims 6 rows at t=0, delivers 2 (t=70ms >= 50ms budget), defers 4.
+    const cycle1 = await pollDlqOnce({
+      dlq: store,
+      publish: slowPublish,
+      batchSize: 10,
+      leaseMs,
+      now,
+      log: msg => logs.push(msg),
+    });
+    assert.equal(cycle1.claimed, 6);
+    assert.equal(cycle1.resolved, 2);
+    assert.equal(cycle1.deferred, 4);
+    assert.ok(clock < leaseMs, 'worker stopped before the lease expired');
+    assert.ok(logs.some(m => m.includes('lease budget reached')));
+
+    // Advance past the first lease so worker B can cleanly claim the untouched 4 rows.
+    clock = 105;
+    const cycle2 = await pollDlqOnce({
+      dlq: store,
+      publish: slowPublish,
+      batchSize: 10,
+      leaseMs,
+      now,
+      log: msg => logs.push(msg),
+    });
+    assert.equal(cycle2.claimed, 4);
+    assert.equal(cycle2.resolved, 2);
+    assert.equal(cycle2.deferred, 2);
+
+    // Advance past the second lease so the remaining 2 rows complete.
+    clock = 210;
+    const cycle3 = await pollDlqOnce({
+      dlq: store,
+      publish: slowPublish,
+      batchSize: 10,
+      leaseMs,
+      now,
+      log: msg => logs.push(msg),
+    });
+    assert.equal(cycle3.claimed, 2);
+    assert.equal(cycle3.resolved, 2);
+    assert.equal(cycle3.deferred, 0);
+
+    // Every message was delivered exactly once across all replicas and cycles.
+    assert.deepStrictEqual(deliveredIds.sort(), [
+      'msg-1',
+      'msg-2',
+      'msg-3',
+      'msg-4',
+      'msg-5',
+      'msg-6',
+    ]);
   });
 });

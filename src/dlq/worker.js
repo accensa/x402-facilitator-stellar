@@ -105,6 +105,18 @@ export async function attemptRedelivery({
 }
 
 /**
+ * Default per-poll claim limit and lease window.
+ *
+ * A smaller default batch (10 vs. 50) keeps normal redelivery well inside the
+ * 60s lease even against a slow receiver, and `pollDlqOnce` also enforces a
+ * per-batch time budget (50% of `leaseMs`, plus a remaining-lease guard against
+ * the slowest observed delivery) so a slow batch stops before its lease can
+ * expire and allow a second replica to re-claim in-flight rows.
+ */
+export const DEFAULT_DLQ_BATCH_SIZE = 10;
+export const DEFAULT_DLQ_LEASE_MS = 60_000;
+
+/**
  * Runs one poll/retry cycle, then reports the current depth so the caller can
  * drive the alert-threshold check and the metrics gauge off one query.
  *
@@ -116,28 +128,48 @@ export async function attemptRedelivery({
  * @param {number} [options.batchSize]
  * @param {number} [options.leaseMs]
  * @param {(msg: string) => void} [options.log]
- * @returns {Promise<{claimed: number, resolved: number, failed: number, depth: {pending: number, exhausted: number, resolved: number, discarded: number} | null, pollFailed?: boolean, countError?: string}>}
+ * @param {() => number} [options.now] - injectable clock (milliseconds)
+ * @returns {Promise<{claimed: number, resolved: number, failed: number, deferred: number, depth: {pending: number, exhausted: number, resolved: number, discarded: number} | null, pollFailed?: boolean, countError?: string}>}
  */
 export async function pollDlqOnce({
   dlq,
   publish,
   maxDlqAttempts = 5,
   baseBackoffMs = 30_000,
-  batchSize = 50,
-  leaseMs = 60_000,
+  batchSize = DEFAULT_DLQ_BATCH_SIZE,
+  leaseMs = DEFAULT_DLQ_LEASE_MS,
   log = () => {},
+  now = () => Date.now(),
 }) {
+  const claimedAt = now();
   let rows;
   try {
     rows = await dlq.claimDue({ limit: batchSize, leaseMs });
   } catch (err) {
     log(`[DLQ] poll failed: ${err.message}`);
-    return { claimed: 0, resolved: 0, failed: 0, depth: null, pollFailed: true };
+    return { claimed: 0, resolved: 0, failed: 0, deferred: 0, depth: null, pollFailed: true };
   }
 
+  const batchBudgetMs = Math.floor(leaseMs * 0.5);
+  let maxDeliveryMs = 0;
   let resolved = 0;
   let failed = 0;
-  for (const row of rows) {
+  let deferred = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (i > 0) {
+      const elapsed = now() - claimedAt;
+      const remaining = leaseMs - elapsed;
+      if (elapsed >= batchBudgetMs || remaining <= maxDeliveryMs) {
+        deferred = rows.length - i;
+        log(
+          `[DLQ] lease budget reached after ${i}/${rows.length} rows (${elapsed}ms/${leaseMs}ms); deferring ${deferred} remaining row(s)`,
+        );
+        break;
+      }
+    }
+
+    const row = rows[i];
+    const deliveryStart = now();
     const result = await attemptRedelivery({
       dlq,
       row,
@@ -145,6 +177,11 @@ export async function pollDlqOnce({
       retryOptions: { maxDlqAttempts, baseBackoffMs },
       log,
     });
+    const deliveryDuration = now() - deliveryStart;
+    if (deliveryDuration > maxDeliveryMs) {
+      maxDeliveryMs = deliveryDuration;
+    }
+
     if (result.delivered) {
       if (result.resolved !== false) {
         resolved++;
@@ -164,7 +201,14 @@ export async function pollDlqOnce({
   } catch (err) {
     countError = err instanceof Error ? err.message : String(err);
   }
-  return { claimed: rows.length, resolved, failed, depth, ...(countError ? { countError } : {}) };
+  return {
+    claimed: rows.length,
+    resolved,
+    failed,
+    deferred,
+    depth,
+    ...(countError ? { countError } : {}),
+  };
 }
 
 /**
@@ -197,6 +241,7 @@ export function startDlqWorker({
   let timer = null;
   let running = false;
   let stopped = false;
+  let inFlight = false;
   let alerting = false;
   let lastKnownDepth = null;
   let countFailed = false;
@@ -213,7 +258,8 @@ export function startDlqWorker({
   };
 
   const tick = async () => {
-    if (stopped) return;
+    if (stopped || inFlight) return;
+    inFlight = true;
     try {
       const { depth, pollFailed, countError } = await pollDlqOnce(pollOptions);
       if (pollFailed) return;
@@ -239,6 +285,8 @@ export function startDlqWorker({
       checkThreshold(lastKnownDepth);
     } catch (err) {
       pollOptions.log?.(`[DLQ] loop error: ${err.message}`);
+    } finally {
+      inFlight = false;
     }
   };
 

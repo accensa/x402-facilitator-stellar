@@ -3,6 +3,16 @@ import { TESTNET } from '../config.js';
 const DEFAULT_TESTNET_RPC = 'https://soroban-testnet.stellar.org';
 
 /**
+ * Maximum age (15 minutes) an unknown settlement without a transaction hash
+ * may remain in 'unknown' before reconciliation marks it 'failed'.
+ *
+ * A record with no tx_hash can never be polled on-chain; aging it out once it
+ * has outlived any plausible in-flight settle write stops it from sitting in
+ * 'unknown' forever while giving recent writes a grace window.
+ */
+export const DEFAULT_HASHLESS_UNKNOWN_MAX_AGE_MS = 15 * 60 * 1000;
+
+/**
  * Default JSON-RPC call helper for reconciliation.
  *
  * Bounded by AbortSignal.timeout under the house convention (see
@@ -37,25 +47,88 @@ function reconciliationRpcTimeoutMs() {
 /**
  * Polls the network RPC to resolve settlements recorded in 'unknown' state (#10).
  *
+ * Records without a `tx_hash` cannot be polled on-chain; they emit a warning
+ * naming their `idempotency_key` and are marked `failed` once their age
+ * (measured from `updated_at ?? created_at`) reaches `maxHashlessAgeMs`
+ * (default 15 minutes; missing/invalid timestamps age out immediately).
+ *
+ * Records on a network with no configured RPC URL are skipped without falling
+ * back to testnet, counted in `skipped`, and warned once per network per sweep.
+ *
  * @param {object} store - settlement store instance
  * @param {object} [config] - resolved config
  * @param {object} [options]
  * @param {Function} [options.rpcCall] - injected rpc call function (tests)
+ * @param {number} [options.maxHashlessAgeMs] - age threshold before a hashless unknown record is marked failed
+ * @param {() => number} [options.now] - injectable clock (milliseconds)
+ * @param {(msg: string) => void} [options.warn] - warning sink (defaults to console.warn)
+ * @returns {Promise<{reconciled: number, skipped: number}>}
  */
-export async function reconcileUnknownSettlements(store, config = {}, { rpcCall } = {}) {
+export async function reconcileUnknownSettlements(
+  store,
+  config = {},
+  {
+    rpcCall,
+    maxHashlessAgeMs = DEFAULT_HASHLESS_UNKNOWN_MAX_AGE_MS,
+    now = () => Date.now(),
+    warn = msg => console.warn(msg),
+  } = {},
+) {
   const call = rpcCall ?? defaultRpcCall;
   const unknownRecords = await store.listUnknown();
   if (!Array.isArray(unknownRecords) || unknownRecords.length === 0) {
-    return { reconciled: 0 };
+    return { reconciled: 0, skipped: 0 };
   }
 
   let count = 0;
+  let skipped = 0;
+  const warnedUnconfiguredNetworks = new Set();
+
   for (const record of unknownRecords) {
-    if (!record.tx_hash) continue;
+    if (!record.tx_hash) {
+      const timestamp = record.updated_at ?? record.created_at;
+      const recordedMs = timestamp != null ? new Date(timestamp).getTime() : NaN;
+      const ageMs = Number.isFinite(recordedMs) ? now() - recordedMs : Infinity;
+
+      if (ageMs >= maxHashlessAgeMs) {
+        warn(
+          `[Reconciliation] Unknown settlement ${record.idempotency_key} has no tx_hash and exceeded max age (${maxHashlessAgeMs}ms); marking failed`,
+        );
+        try {
+          await store.updateState(record.idempotency_key, 'failed', {
+            tx_hash: null,
+            error_reason: 'missing_tx_hash',
+            error_message:
+              'Unknown settlement had no transaction hash and exceeded reconciliation max age',
+          });
+          count++;
+        } catch (err) {
+          warn(
+            `[Reconciliation] Failed to age out hashless settlement ${record.idempotency_key}: ${err.message}`,
+          );
+        }
+      } else {
+        warn(
+          `[Reconciliation] Unknown settlement ${record.idempotency_key} has no tx_hash (age ${Math.max(0, Math.round(ageMs))}ms < ${maxHashlessAgeMs}ms); waiting before aging out`,
+        );
+        skipped++;
+      }
+      continue;
+    }
 
     const netConfig = config?.perNetwork?.[record.network] ?? {};
     const rpcUrl = netConfig.rpcUrl ?? (record.network === TESTNET ? DEFAULT_TESTNET_RPC : null);
-    if (!rpcUrl) continue;
+    if (!rpcUrl) {
+      const networkLabel = record.network || '(unknown)';
+      if (!warnedUnconfiguredNetworks.has(networkLabel)) {
+        warnedUnconfiguredNetworks.add(networkLabel);
+        warn(
+          `[Reconciliation] Skipping unknown settlement(s) on network "${networkLabel}": no RPC URL configured`,
+        );
+      }
+      skipped++;
+      continue;
+    }
 
     try {
       const res = await call(rpcUrl, {
@@ -95,17 +168,21 @@ export async function reconcileUnknownSettlements(store, config = {}, { rpcCall 
         count++;
       }
     } catch (err) {
-      console.warn(`[Reconciliation] Failed to poll tx ${record.tx_hash}: ${err.message}`);
+      warn(`[Reconciliation] Failed to poll tx ${record.tx_hash}: ${err.message}`);
     }
   }
 
-  return { reconciled: count };
+  return { reconciled: count, skipped };
 }
 
 /**
  * Starts periodic background reconciliation loop.
  */
-export function startReconciliationLoop(store, config, { intervalMs = 30_000, rpcCall } = {}) {
+export function startReconciliationLoop(
+  store,
+  config,
+  { intervalMs = 30_000, rpcCall, maxHashlessAgeMs, now, warn } = {},
+) {
   // Single-flight: a sweep that takes longer than `intervalMs` (easy with a
   // backlog of unknown settlements, each costing one 5s RPC call) must not
   // overlap the next tick — overlapping sweeps double Soroban RPC traffic and
@@ -118,7 +195,12 @@ export function startReconciliationLoop(store, config, { intervalMs = 30_000, rp
   const runSweep = async () => {
     if (stopped || inFlight) return;
     inFlight = true;
-    const sweep = reconcileUnknownSettlements(store, config, { rpcCall })
+    const sweep = reconcileUnknownSettlements(store, config, {
+      rpcCall,
+      maxHashlessAgeMs,
+      now,
+      warn,
+    })
       .catch(err => {
         console.warn(`[Reconciliation] Loop error: ${err.message}`);
       })
