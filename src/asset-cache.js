@@ -10,6 +10,14 @@
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 /**
+ * A decimal numeric string, optionally signed (#862). Same shape as the amount
+ * pattern in `src/sdk/validation.js`, which is not exported and not owned by
+ * this module; exponent notation, NaN and Infinity are rejected before BigInt
+ * can throw a raw SyntaxError.
+ */
+const DECIMAL_AMOUNT_RE = /^[+-]?\d+(?:\.\d+)?$/;
+
+/**
  * Builds a valid unsigned Soroban transaction envelope (base64 XDR) that
  * invokes `decimals()` on the given StrKey contract ID for `simulateTransaction` (#874).
  *
@@ -182,6 +190,12 @@ export function createAssetDecimalsCache({
     if (typeof amount === 'bigint') return amount.toString();
     if (typeof amount !== 'string') {
       throw new Error('Amount must be a decimal numeric string or BigInt');
+    }
+
+    if (!DECIMAL_AMOUNT_RE.test(amount)) {
+      throw new Error(
+        `Amount "${amount}" is not a valid decimal numeric string (expected digits with an optional sign and fraction, e.g. "10" or "-1.5")`,
+      );
     }
 
     const decimals = await getDecimals(assetId);
