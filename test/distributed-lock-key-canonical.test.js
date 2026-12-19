@@ -44,14 +44,17 @@ describe('lockKeyFor canonical JSON', () => {
     );
   });
 
-  test('primitives, null, and undefined are handled gracefully', () => {
-    for (const value of ['payment', 42, true, null, undefined]) {
+  test('primitives and null are handled gracefully', () => {
+    for (const value of ['payment', 42, true, null]) {
       const key = lockKeyFor(value);
       assert.match(key, /^settle:[0-9a-f]{64}$/);
       assert.equal(key, lockKeyFor(value));
     }
+  });
 
-    assert.equal(lockKeyFor(undefined), lockKeyFor(null));
+  test('undefined is rejected instead of sharing the null key', () => {
+    assert.throws(() => lockKeyFor(undefined), TypeError);
+    assert.match(lockKeyFor(null), /^settle:[0-9a-f]{64}$/);
   });
 
   test('undefined object properties are omitted like JSON.stringify', () => {

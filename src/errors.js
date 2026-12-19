@@ -61,10 +61,35 @@ export function internalError(message, context = null) {
 }
 
 export const errors = {
+  facilitatorError,
   internalError,
+  invalidRequestError,
+  notFoundError,
   rateLimitError,
+  unauthorizedError,
+  serviceUnavailableError,
 };
+
+export function facilitatorError(message, context = null) {
+  return new FacilitatorError(message, { code: 'facilitator_error', context });
+}
+
+export function invalidRequestError(message, context = null) {
+  return new InvalidRequestError(message, context);
+}
+
+export function notFoundError(message, context = null) {
+  return new NotFoundError(message, context);
+}
 
 export function rateLimitError(message, context = null) {
   return new RateLimitError(message, context);
+}
+
+export function unauthorizedError(message, context = null) {
+  return new UnauthorizedError(message, context);
+}
+
+export function serviceUnavailableError(message, context = null) {
+  return new ServiceUnavailableError(message, context);
 }

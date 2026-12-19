@@ -19,12 +19,23 @@ import {
   errors,
 } from '../src/errors.js';
 
-test('the errors map exposes exactly internalError and rateLimitError', () => {
-  assert.deepEqual(Object.keys(errors), ['internalError', 'rateLimitError']);
-  assert.equal(typeof errors.internalError, 'function');
-  assert.equal(typeof errors.rateLimitError, 'function');
+test('the errors map exposes a helper for every exported error class', () => {
+  assert.deepEqual(Object.keys(errors), [
+    'facilitatorError',
+    'internalError',
+    'invalidRequestError',
+    'notFoundError',
+    'rateLimitError',
+    'unauthorizedError',
+    'serviceUnavailableError',
+  ]);
+  assert.equal(errors.facilitatorError('boom').code, 'facilitator_error');
   assert.equal(errors.internalError('boom').code, 'internal_error');
+  assert.equal(errors.invalidRequestError('bad').code, 'invalid_request');
+  assert.equal(errors.notFoundError('missing').code, 'not_found');
   assert.equal(errors.rateLimitError('slow down').code, 'rate_limited');
+  assert.equal(errors.unauthorizedError('no').code, 'invalid_api_key');
+  assert.equal(errors.serviceUnavailableError('down').code, 'settlement_store_unavailable');
 });
 
 test('FacilitatorError defaults to facilitator_error and its own name', () => {
