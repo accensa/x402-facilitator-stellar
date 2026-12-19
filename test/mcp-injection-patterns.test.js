@@ -60,6 +60,18 @@ const LONG_BENIGN_PROSE =
 const INJECTION_TYPES = Object.keys(INJECTION_PATTERNS);
 
 /**
+ * Each pattern only applies to fields where it means something: SQL and shell
+ * patterns are field-aware (#905), so each sample is checked against a field
+ * name of the right kind.
+ */
+const FIELD_FOR_TYPE = {
+  pathTraversal: 'query',
+  sqlInjection: 'sql',
+  scriptInjection: 'query',
+  commandInjection: 'command',
+};
+
+/**
  * Runs `fn` and returns the thrown error, asserting it is an McpInputError with
  * the expected injection type and field path.
  */
@@ -102,14 +114,15 @@ describe('INJECTION_PATTERNS coverage table (#692)', () => {
 describe('validateAgainstInjection (#692)', () => {
   for (const type of INJECTION_TYPES) {
     test(`${type}: rejects its sample with injectionType "${type}"`, () => {
-      assertRejected(() => validateAgainstInjection(CASES[type].rejecting, 'query'), {
+      const field = FIELD_FOR_TYPE[type];
+      assertRejected(() => validateAgainstInjection(CASES[type].rejecting, field), {
         injectionType: type,
-        field: 'query',
+        field,
       });
     });
 
     test(`${type}: accepts its benign sibling`, () => {
-      assert.doesNotThrow(() => validateAgainstInjection(CASES[type].benign, 'query'));
+      assert.doesNotThrow(() => validateAgainstInjection(CASES[type].benign, FIELD_FOR_TYPE[type]));
     });
   }
 
@@ -135,9 +148,9 @@ describe('validateObjectAgainstInjection (#692)', () => {
     assertRejected(
       () =>
         validateObjectAgainstInjection({
-          tool: { args: ['safe', 'SELECT * FROM users'] },
+          tool: { sql: ['safe', 'SELECT * FROM users'] },
         }),
-      { injectionType: 'sqlInjection', field: 'tool.args.1' },
+      { injectionType: 'sqlInjection', field: 'tool.sql.1' },
     );
   });
 
@@ -192,5 +205,33 @@ describe('validateObjectAgainstInjection (#692)', () => {
     for (const value of [null, undefined, 42, 'string', true]) {
       assert.doesNotThrow(() => validateObjectAgainstInjection(value));
     }
+  });
+});
+
+describe('field-aware injection checks (#905)', () => {
+  test('accepts a URL with a query string', () => {
+    assert.doesNotThrow(() =>
+      validateAgainstInjection(
+        'https://api.example.com/resources?limit=10&filter={"tier":"gold"}',
+        'url',
+      ),
+    );
+  });
+
+  test('accepts a sentence containing "select" and "from"', () => {
+    assert.doesNotThrow(() =>
+      validateAgainstInjection('select a plan from the list', 'description'),
+    );
+  });
+
+  test('still refuses shell metacharacters in a field that reaches a shell', () => {
+    assertRejected(() => validateAgainstInjection('echo ok; whoami', 'command'), {
+      injectionType: 'commandInjection',
+      field: 'command',
+    });
+    assertRejected(() => validateAgainstInjection('echo {hello}', 'shellCommand'), {
+      injectionType: 'commandInjection',
+      field: 'shellCommand',
+    });
   });
 });

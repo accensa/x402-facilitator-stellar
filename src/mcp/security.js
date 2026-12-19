@@ -79,7 +79,7 @@ function executeInWorker(handlerName, params, options) {
       if (msg.error) {
         if (msg.error === 'execution_timeout') {
           reject(new McpInputError('tool execution timed out', { field: 'timeout' }));
-        } else if (msg.error === 'payload_too_large') {
+        } else if (msg.error === 'payload_too_large' || msg.message === 'payload_too_large') {
           reject(new McpInputError('tool result exceeds maximum size', { field: 'payload_size' }));
         } else if (msg.error === 'handler_not_registered') {
           reject(new McpInputError(msg.message, { field: 'handler' }));
@@ -139,7 +139,7 @@ async function executeDirectly(handlerName, params, options) {
   const execPromise = (async () => {
     const result = await handler(params);
     const serialized = JSON.stringify(result);
-    if (serialized && serialized.length > maxPayloadSize) {
+    if (serialized && Buffer.byteLength(serialized, 'utf8') > maxPayloadSize) {
       throw new Error('payload_too_large');
     }
     return result;
@@ -162,6 +162,66 @@ export const INJECTION_PATTERNS = {
 };
 
 /**
+ * Field-name tokens that mark a parameter as reaching a shell or SQL engine.
+ * The SQL and command patterns only apply to those fields: free text such as a
+ * description or a URL query string is neither a command line nor a statement.
+ */
+const SHELL_FIELD_TOKENS = new Set([
+  'command',
+  'commands',
+  'cmd',
+  'exec',
+  'execute',
+  'shell',
+  'bash',
+  'sh',
+  'zsh',
+  'script',
+  'argv',
+  'arg',
+  'args',
+  'program',
+  'binary',
+  'spawn',
+  'terminal',
+  'process',
+  'run',
+  'input',
+]);
+const SQL_FIELD_TOKENS = new Set([
+  'sql',
+  'query',
+  'queries',
+  'statement',
+  'clause',
+  'where',
+  'select',
+  'insert',
+  'update',
+  'delete',
+  'drop',
+  'table',
+  'column',
+  'db',
+  'database',
+]);
+
+function fieldTokens(fieldName) {
+  return String(fieldName ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+function appliesToField(type, fieldName) {
+  const tokens = fieldTokens(fieldName);
+  if (type === 'sqlInjection') return tokens.some(token => SQL_FIELD_TOKENS.has(token));
+  if (type === 'commandInjection') return tokens.some(token => SHELL_FIELD_TOKENS.has(token));
+  return true;
+}
+
+/**
  * Validates input against common injection patterns.
  *
  * @param {string} value - input value to validate
@@ -172,6 +232,7 @@ export function validateAgainstInjection(value, fieldName) {
   if (typeof value !== 'string') return;
 
   for (const [type, pattern] of Object.entries(INJECTION_PATTERNS)) {
+    if (!appliesToField(type, fieldName)) continue;
     if (pattern.test(value)) {
       throw new McpInputError(`'${fieldName}' contains potentially malicious content (${type})`, {
         field: fieldName,

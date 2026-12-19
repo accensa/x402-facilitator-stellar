@@ -47,6 +47,9 @@ function runDirectScenarios() {
       outcomes.oversized = await settle(() =>
         executeInSandbox('oversizedBlob', {}, { ...options, maxPayloadSize: 100 }),
       );
+      outcomes.multibyte = await settle(() =>
+        executeInSandbox('multibyte', {}, { ...options, maxPayloadSize: 100 }),
+      );
       parentPort.postMessage(outcomes);
     })().catch(err => parentPort.postMessage({ fatal: err.message }));
   `;
@@ -96,6 +99,17 @@ describe('sandbox execution with undefined handler results (#767)', () => {
     assert.equal(result.data.length, 100);
   });
 
+  test('worker mode: a multibyte result is limited by byte length, not UTF-16 units', async () => {
+    const serialized = JSON.stringify({ data: 'é'.repeat(50) });
+    assert.ok(serialized.length < 100, `UTF-16 length ${serialized.length} is under the limit`);
+    const byteLength = Buffer.byteLength(serialized, 'utf8');
+    assert.ok(byteLength > 100, `byte length ${byteLength} is over the limit`);
+    await assert.rejects(
+      executeInSandbox('multibyte', {}, { registryPath, maxPayloadSize: 100 }),
+      /exceeds maximum size|payload_too_large/,
+    );
+  });
+
   test('direct mode: undefined, promises and payload limits behave the same', async () => {
     const outcomes = await runDirectScenarios();
 
@@ -112,5 +126,8 @@ describe('sandbox execution with undefined handler results (#767)', () => {
 
     assert.equal(outcomes.oversized.ok, false);
     assert.match(outcomes.oversized.message, /payload_too_large/);
+
+    assert.equal(outcomes.multibyte.ok, false);
+    assert.match(outcomes.multibyte.message, /payload_too_large/);
   });
 });
