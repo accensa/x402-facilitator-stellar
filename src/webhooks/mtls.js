@@ -619,7 +619,9 @@ export function createDiskMtlsResolver({ baseDir }) {
   };
 
   return async ref => {
-    if (!ref || (/[\\/\0]/.test(ref) && ref.includes('..'))) {
+    // Any `..` is refused here, at the boundary, so a traversal-shaped ref never
+    // reaches read(). The normaliser check in read() stays as defence in depth.
+    if (!ref || String(ref).includes('..')) {
       throw new MtlsError(`invalid mTLS credential ref "${ref}"`, { code: 'invalid_ref' });
     }
     const [cert, key, ca] = await Promise.all([
