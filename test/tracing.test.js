@@ -11,8 +11,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import { trace } from '@opentelemetry/api';
-import { initTracing, tracer } from '../src/tracing.js';
+import { initTracing, tracer, withRequestSpan } from '../src/tracing.js';
+import { createAuthMiddlewareWithJwt } from '../src/auth-http.js';
 
 test('disabled when TRACING_ENABLED=false', () => {
   const sdk = initTracing({ TRACING_ENABLED: 'false' });
@@ -58,6 +60,51 @@ test('starts a single idempotent SDK, emits and exports spans', async () => {
   });
   assert.equal(attrs.tenant, 'key_0');
   assert.equal(attrs.tx, 'tx-hash');
+
+  // #904: the span starts as 'open'; once auth sets the key id, the active
+  // span's tenant.id is updated. Open mode stays 'open'.
+  const secret = 's3cret-0123456789abcdefghijklmnopqrstuvwxyz';
+  const keys = [
+    {
+      id: 'ADMIN',
+      hash: crypto.createHash('sha256').update(secret).digest(),
+      expiresAt: null,
+      revoked: false,
+    },
+  ];
+  const authed = createAuthMiddlewareWithJwt({
+    config: { apiKeys: keys },
+    audit: () => {},
+  });
+  const reply = {
+    header() {
+      return reply;
+    },
+    code() {
+      return reply;
+    },
+    send() {
+      return reply;
+    },
+  };
+
+  const authedReq = {
+    method: 'POST',
+    headers: { authorization: `Bearer ${secret}` },
+    url: '/verify',
+  };
+  await withRequestSpan('HTTP POST /verify', authedReq, async span => {
+    assert.equal(span.attributes['tenant.id'], 'open', 'span starts before auth');
+    await authed.requireApiKey(authedReq, reply);
+    assert.equal(span.attributes['tenant.id'], 'ADMIN', 'span carries the authenticated key id');
+  });
+
+  const openReq = { method: 'POST', headers: {}, url: '/verify' };
+  const open = createAuthMiddlewareWithJwt({ config: { apiKeys: [] }, audit: () => {} });
+  await withRequestSpan('HTTP POST /verify', openReq, async span => {
+    await open.requireApiKey(openReq, reply);
+    assert.equal(span.attributes['tenant.id'], 'open', 'open mode stays open');
+  });
 
   await first.shutdown();
   assert.equal(received, 1, 'shutdown should have flushed the span to OTLP');

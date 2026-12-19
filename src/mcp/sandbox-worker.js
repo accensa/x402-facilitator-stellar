@@ -31,7 +31,7 @@ const { handlerName, params, options } = workerData;
     const execPromise = (async () => {
       const result = await handlerFn(params);
       const serialized = JSON.stringify(result);
-      if (serialized && serialized.length > maxPayloadSize) {
+      if (serialized && Buffer.byteLength(serialized, 'utf8') > maxPayloadSize) {
         throw new Error('payload_too_large');
       }
       return result;

@@ -9,6 +9,7 @@
  */
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { verifyApiKey } from './auth.js';
+import { annotateSpan } from './tracing.js';
 
 const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_JWKS_CACHE_ENTRIES = 10;
@@ -168,6 +169,7 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
           const keyId = payload.sub ?? payload.azp ?? 'jwt';
           if (req.span) req.span.keyId = keyId;
           req.keyId = keyId.toUpperCase();
+          annotateSpan({ 'tenant.id': req.keyId });
           req.scopes = scopes;
           req.jwtPayload = payload;
           return;
@@ -194,6 +196,7 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
               const keyId = keyResult.keyId;
               if (req.span) req.span.keyId = keyId;
               req.keyId = keyId.toUpperCase();
+              annotateSpan({ 'tenant.id': req.keyId });
               return;
             }
             failure.invalidReason = keyResult.reason;
@@ -219,6 +222,7 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
 
       if (req.span) req.span.keyId = result.keyId;
       req.keyId = result.keyId.toUpperCase();
+      annotateSpan({ 'tenant.id': req.keyId });
       return;
     }
 
@@ -236,6 +240,7 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
 
     if (req.span) req.span.keyId = result.keyId;
     req.keyId = result.keyId.toUpperCase();
+    annotateSpan({ 'tenant.id': req.keyId });
   }
 
   async function requireApiKeyStrict(req, reply) {
@@ -259,6 +264,7 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
           required: scopes,
           granted: req.scopes ?? [],
         });
+        reply.header?.('WWW-Authenticate', 'Bearer');
         return reply.code(403).send({
           isValid: false,
           invalidReason: 'insufficient_scope',

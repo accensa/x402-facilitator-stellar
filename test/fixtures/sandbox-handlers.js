@@ -10,6 +10,7 @@ export const handlers = {
   bigPayload: async () => ({ data: 'x'.repeat(2_000_000) }),
   oversizedBlob: async () => ({ blob: 'x'.repeat(4096) }),
   justUnder: async () => ({ data: 'x'.repeat(100) }),
+  multibyte: async () => ({ data: 'é'.repeat(50) }),
   slow: async () => {
     await new Promise(resolve => setTimeout(resolve, 1000));
     return { done: true };

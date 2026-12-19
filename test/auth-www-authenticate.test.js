@@ -172,6 +172,21 @@ describe('401 WWW-Authenticate challenge header (#667)', () => {
       assert.equal(reply.getHeaders()['www-authenticate'], 'Bearer');
       assert.equal(reply.getBody().invalidReason, 'open_mode_usage_forbidden');
     });
+
+    test('scope rejection returns 403 with WWW-Authenticate: Bearer', async () => {
+      const { requireScope } = createAuthMiddlewareWithJwt({
+        config: { apiKeys: [] },
+        audit: () => {},
+      });
+
+      const reply = createMockReply();
+      const req = { headers: {}, ip: '127.0.0.1', scopes: ['pay'], keyId: 'SVC' };
+      await requireScope('settle')(req, reply);
+
+      assert.equal(reply.getStatusCode(), 403);
+      assert.equal(reply.getHeaders()['www-authenticate'], 'Bearer');
+      assert.equal(reply.getBody().invalidReason, 'insufficient_scope');
+    });
   });
 
   describe('HTTP endpoints over wire carry WWW-Authenticate challenge', () => {

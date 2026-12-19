@@ -144,12 +144,12 @@ test('MCP Input Sanitization & Validation', async t => {
 test('MCP Injection Guards', async t => {
   await t.test('validateAgainstInjection detects command injection', () => {
     assert.throws(
-      () => validateAgainstInjection('test; rm -rf /', 'field'),
+      () => validateAgainstInjection('test; rm -rf /', 'command'),
       /commandInjection|pathTraversal/,
     );
 
     assert.throws(
-      () => validateAgainstInjection('test && cat /etc/passwd', 'field'),
+      () => validateAgainstInjection('test && cat /etc/passwd', 'command'),
       /commandInjection|pathTraversal/,
     );
   });
@@ -165,11 +165,11 @@ test('MCP Injection Guards', async t => {
 
   await t.test('validateAgainstInjection detects SQL injection', () => {
     assert.throws(
-      () => validateAgainstInjection('SELECT * FROM users WHERE id = 1', 'field'),
+      () => validateAgainstInjection('SELECT * FROM users WHERE id = 1', 'sql'),
       /sqlInjection/,
     );
 
-    assert.throws(() => validateAgainstInjection('1; DROP TABLE users--', 'field'), /sqlInjection/);
+    assert.throws(() => validateAgainstInjection('1; DROP TABLE users--', 'sql'), /sqlInjection/);
   });
 
   await t.test('validateAgainstInjection detects script injection', () => {
@@ -191,7 +191,7 @@ test('MCP Injection Guards', async t => {
     );
 
     assert.throws(
-      () => validateObjectAgainstInjection({ items: ['safe', 'bad; cmd'] }),
+      () => validateObjectAgainstInjection({ commands: ['safe', 'bad; cmd'] }),
       /commandInjection/,
     );
   });
