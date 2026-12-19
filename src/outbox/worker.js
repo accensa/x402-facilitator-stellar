@@ -11,7 +11,40 @@
  * Runs as a plain interval; the loop is kept deliberately dumb so it can be
  * embedded in the main process (server.js) or lifted into a separate process
  * later without changing the store contract.
+ *
+ * Publishing and bookkeeping are separate outcomes (#893). Once `publish`
+ * resolves, a receiver has accepted the event; a database error on the
+ * following `markPublished` must not send the row down the failure path,
+ * because `markFailed` would schedule a second publish and a receiver that
+ * credits a balance on `settlement.completed` would credit twice. Such a row
+ * is remembered as "published, mark pending" (see `publishedUnmarked`) and,
+ * when it is claimed again after its lease, only the mark is retried.
  */
+
+/** Cap on remembered rows per store, so a store that never recovers cannot grow it without end. */
+const MAX_UNMARKED = 10_000;
+
+/**
+ * The state kept between `publish` and `markPublished`, per outbox store: the
+ * ids of rows whose publish succeeded but whose mark failed. It lives at module
+ * level, keyed by the store object, so it outlasts one poll cycle (the row
+ * comes back only after its claim lease expires) without changing the
+ * `pollOutboxOnce` contract or the store. It is process memory: a crash between
+ * the two calls still redelivers, which is the at-least-once floor the outbox
+ * always had; this removes the redelivery a live worker used to cause itself.
+ *
+ * @type {WeakMap<object, Set<unknown>>}
+ */
+const publishedUnmarked = new WeakMap();
+
+function unmarkedRowsFor(outbox) {
+  let rows = publishedUnmarked.get(outbox);
+  if (!rows) {
+    rows = new Set();
+    publishedUnmarked.set(outbox, rows);
+  }
+  return rows;
+}
 
 /**
  * Runs one poll/publish cycle.
@@ -50,7 +83,21 @@ export async function pollOutboxOnce({
 
   let published = 0;
   let failed = 0;
+  const unmarked = unmarkedRowsFor(outbox);
   for (const row of rows) {
+    if (unmarked.has(row.id)) {
+      // Published in an earlier cycle; only the bookkeeping is outstanding.
+      try {
+        await outbox.markPublished(row.id);
+        unmarked.delete(row.id);
+      } catch (markErr) {
+        log(
+          `[Outbox] WARNING event ${row.event_id} was already published; markPublished failed again, not republishing: ${markErr.message}`,
+        );
+      }
+      continue;
+    }
+
     // The published record matches what the request-path enqueue used to emit
     // (`{ id, ...event, url, publishedAt }`) so receivers see no shape change.
     // Envelope fields come last so a payload key can never shadow them: the id
@@ -60,11 +107,24 @@ export async function pollOutboxOnce({
       id: row.event_id,
       publishedAt: now().toISOString(),
     };
+    let delivered = false;
     try {
       await publish(record);
+      delivered = true;
       await outbox.markPublished(row.id);
       published++;
     } catch (err) {
+      if (delivered) {
+        // The receiver has the event: count it published, and retry only the
+        // mark when the row is claimed again. Never markFailed here.
+        published++;
+        if (unmarked.size >= MAX_UNMARKED) unmarked.delete(unmarked.values().next().value);
+        unmarked.add(row.id);
+        log(
+          `[Outbox] WARNING event ${row.event_id} was published but markPublished failed; the mark will be retried without republishing: ${err.message}`,
+        );
+        continue;
+      }
       failed++;
       const exhausted = row.attempts + 1 >= maxAttempts;
       try {
