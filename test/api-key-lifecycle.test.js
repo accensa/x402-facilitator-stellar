@@ -64,6 +64,55 @@ describe('entropy floor (#207)', () => {
   });
 });
 
+describe('the floor applies to the secret in every key shape (#948)', () => {
+  // The only key form `resolveConfig` reads is `[id:]secret[:expiresAt]`, and the
+  // secret is hashed (SHA-256) only after the length check. There is no mode that
+  // takes a pre-computed hash, so a 64-character digest can never stand in for a
+  // short secret: the 64 characters would themselves be the secret.
+  test('every secret length below the floor is refused, with and without an id', () => {
+    for (let length = 0; length < MIN_API_KEY_LENGTH; length++) {
+      const secret = 'x'.repeat(length);
+      assert.throws(
+        () => resolveWith({ FACILITATOR_API_KEYS: `admin:${secret}` }),
+        new RegExp(`API key "admin" has a ${length}-character secret`),
+        `length ${length} with an id`,
+      );
+    }
+    assert.throws(
+      () => resolveWith({ FACILITATOR_API_KEYS: 'abcd' }),
+      /API key "key_0" has a 4-character secret/,
+    );
+  });
+
+  test('the expiry suffix is not counted towards the secret length', () => {
+    assert.throws(
+      () => resolveWith({ FACILITATOR_API_KEYS: 'admin:abcd:1798761600' }),
+      /API key "admin" has a 4-character secret/,
+    );
+    // The same entry with a floor-length secret passes, so it is the secret and
+    // not the extra field that decides.
+    const config = resolveWith({ FACILITATOR_API_KEYS: `admin:${LONG}:1798761600` });
+    assert.equal(config.apiKeys.length, 1);
+  });
+
+  test('one short key among valid ones refuses the whole list at boot', () => {
+    assert.throws(
+      () => resolveWith({ FACILITATOR_API_KEYS: `good:${LONG},bad:abcd,other:${LONG}` }),
+      /API key "bad" has a 4-character secret/,
+    );
+  });
+
+  test('a digest-shaped value is the secret itself: it is checked, then hashed again', () => {
+    const digestHex = hash('abcd').toString('hex');
+    assert.equal(digestHex.length, 64);
+    const config = resolveWith({ FACILITATOR_API_KEYS: `admin:${digestHex}` });
+    // Accepted because it is 64 characters of secret, and stored as the digest
+    // of those 64 characters, not as the 4-character secret it was derived from.
+    assert.deepEqual(config.apiKeys[0].hash, hash(digestHex));
+    assert.notDeepEqual(config.apiKeys[0].hash, hash('abcd'));
+  });
+});
+
 describe('expiry (#207)', () => {
   test('parses the optional epoch-seconds expiry into milliseconds', () => {
     const config = resolveWith({ FACILITATOR_API_KEYS: `admin:${LONG}:1798761600` });
