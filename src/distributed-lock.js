@@ -441,9 +441,6 @@ export function lockKeyFor(value, prefix = 'settle') {
   if (value === undefined) {
     throw new TypeError('lockKeyFor requires a value');
   }
-  const digest = crypto
-    .createHash('sha256')
-    .update(canonicalStringify(value))
-    .digest('hex');
+  const digest = crypto.createHash('sha256').update(canonicalStringify(value)).digest('hex');
   return `${prefix}:${digest}`;
 }
