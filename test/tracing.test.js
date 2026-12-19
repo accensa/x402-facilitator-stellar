@@ -26,9 +26,11 @@ test('disabled when TRACING_ENABLED=false', () => {
 test('starts a single idempotent SDK, emits and exports spans', async () => {
   // Mock OTLP/HTTP receiver: records that a trace was POSTed to it.
   let received = 0;
+  let headers;
   const server = http.createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/v1/traces') {
       received += 1;
+      headers = req.headers;
       res.statusCode = 200;
     } else {
       res.statusCode = 404;
@@ -41,6 +43,7 @@ test('starts a single idempotent SDK, emits and exports spans', async () => {
   const first = initTracing({
     TRACING_ENABLED: 'true',
     OTEL_SERVICE_NAME: 'test-facilitator',
+    OTEL_EXPORTER_OTLP_HEADERS: 'x-tags=first,second, x-tenant-id = team=blue==',
     OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${port}`,
   });
   assert.ok(first, 'expected an initialized SDK');
@@ -110,4 +113,6 @@ test('starts a single idempotent SDK, emits and exports spans', async () => {
   assert.equal(received, 1, 'shutdown should have flushed the span to OTLP');
 
   await new Promise(resolve => server.close(resolve));
+  assert.equal(headers['x-tags'], 'first,second');
+  assert.equal(headers['x-tenant-id'], 'team=blue==');
 });

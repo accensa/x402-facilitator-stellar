@@ -325,6 +325,15 @@ describe('SEP-0007 pay URI conformance matrix (#424)', () => {
     assert.throws(() => ok('MEMO_NONE', 'x'), /memo_type must be one of/);
   });
 
+  test('msg uses the same 300-byte UTF-8 boundary when building and parsing', () => {
+    const msg = '🌍'.repeat(75);
+    const uri = buildPayUri({ destination: DEST, msg });
+    assert.equal(parsePayUri(uri).msg, msg);
+    const tooLong = /msg must not exceed 300 bytes/;
+    assert.throws(() => buildPayUri({ destination: DEST, msg: msg + 'a' }), tooLong);
+    assert.throws(() => parsePayUri(uri + 'a'), tooLong);
+  });
+
   // [description, uri, expected error fragment]
   const REJECTED = [
     ['empty string', '', /non-empty/],
