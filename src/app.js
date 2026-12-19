@@ -110,7 +110,44 @@ function withRequestTimeout(operation, { timeoutMs, onTimeout }) {
  * @returns {string} full Prometheus exposition text
  */
 export function renderFullMetrics(metricsRegistry) {
-  return metricsRegistry.render() + signerMetrics.toPrometheusText();
+  return sortExpositionByMetricName(metricsRegistry.render() + signerMetrics.toPrometheusText());
+}
+
+/**
+ * Orders a Prometheus text exposition by metric family name (#949).
+ *
+ * The registry renders in insertion order, so a metric registered lazily moves
+ * every family after it and two scrapes of the same process stop diffing
+ * cleanly. A family is the `# HELP` line plus everything up to the next one
+ * (its `# TYPE` and every sample), and families are kept whole: the order of
+ * samples inside one (a histogram's buckets, then `_sum`, then `_count`) is part
+ * of the format and is not touched. Names are compared by UTF-16 code unit
+ * rather than locale, so the order is the same on every host. Text before the
+ * first `# HELP` line is kept in front, and no line is dropped or added.
+ *
+ * @param {string} text - Prometheus exposition text
+ * @returns {string} the same lines with families ordered by name
+ */
+function sortExpositionByMetricName(text) {
+  const lines = text.split('\n');
+  const preamble = [];
+  const families = [];
+  for (const line of lines) {
+    const help = /^# HELP (\S+)/.exec(line);
+    if (help) families.push({ name: help[1], lines: [line] });
+    else if (families.length === 0) preamble.push(line);
+    else families[families.length - 1].lines.push(line);
+  }
+  // A trailing newline leaves one empty element at the end of the last family;
+  // take it off so it is re-added once, after the sort, not in the middle.
+  const endsWithNewline = text.endsWith('\n');
+  if (endsWithNewline) {
+    const target = families.length > 0 ? families[families.length - 1].lines : preamble;
+    target.pop();
+  }
+  families.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const out = [...preamble, ...families.flatMap(f => f.lines)].join('\n');
+  return endsWithNewline ? out + '\n' : out;
 }
 
 /**
