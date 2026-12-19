@@ -58,11 +58,35 @@ export function exactCount(raw) {
  * The default store: a plain Map in the process. A free testnet instance must
  * start with no database and no configuration; this is what makes that true,
  * and it is byte-for-byte the behaviour the service had before #94.
+ *
+ * THE FULL-MAP RULE (#894). `maxSize` is a soft target, not a hard cap. When an
+ * increment leaves the map over it, buckets whose window has closed are dropped;
+ * a bucket whose window is still open is NEVER dropped. A live bucket is a count
+ * somebody is held to, and the daily fee bucket is the spend ceiling itself:
+ * deleting it mid-window hands that caller a fresh allowance, which is the
+ * unbounded sponsored spend this store's header says the design exists to
+ * prevent. If every bucket is live the map simply grows past `maxSize` and logs
+ * one warning per overflow, rather than failing the increment: the limiter
+ * treats a failed increment as "count not recorded" (it degrades open on
+ * records), which would lose the very count that matters. The map cannot grow
+ * without bound: every bucket carries a window and leaves with it.
  */
 export class MemoryStore {
-  constructor(maxSize = 10000) {
+  /**
+   * @param {number} [maxSize] - soft target: above it, expired buckets are shed
+   * @param {object} [options]
+   * @param {(message: string) => void} [options.warn] - receives one line per
+   *   overflow, never a bucket id (ids carry the caller's key id or address)
+   */
+  constructor(maxSize = 10000, { warn = message => console.warn(message) } = {}) {
     this.map = new Map();
     this.maxSize = maxSize;
+    this.warn = warn;
+    // After a shed that could not get under maxSize, skip further sheds until
+    // the map has grown this far: a pass is O(n) and a full map of live buckets
+    // would otherwise be walked on every increment.
+    this._shedAgainAt = 0;
+    this._overflowWarned = false;
   }
 
   async get(bucketId, nowSec) {
@@ -84,19 +108,35 @@ export class MemoryStore {
     }
     bucket.count += amount;
 
-    // Cap the store size by shedding oldest buckets when limit is hit
-    if (this.map.size > this.maxSize) {
-      const entries = Array.from(this.map.entries());
-      // Sort by resetAt ascending (oldest first)
-      entries.sort((a, b) => a[1].resetAt - b[1].resetAt);
-      // Remove the oldest entries to get back under the limit
-      const toRemove = entries.slice(0, this.map.size - this.maxSize);
-      for (const [id] of toRemove) {
-        this.map.delete(id);
-      }
-    }
+    if (this.map.size > this.maxSize) this._shed(nowSec);
 
     return { count: bucket.count, resetAt: bucket.resetAt };
+  }
+
+  /**
+   * Drops buckets whose window has closed (or that have no finite window) and
+   * keeps every other one. See THE FULL-MAP RULE above.
+   */
+  _shed(nowSec) {
+    if (this.map.size < this._shedAgainAt) return;
+    for (const [id, bucket] of this.map.entries()) {
+      if (!Number.isFinite(bucket.resetAt) || bucket.resetAt <= nowSec) this.map.delete(id);
+    }
+    if (this.map.size <= this.maxSize) {
+      this._shedAgainAt = 0;
+      this._overflowWarned = false;
+      return;
+    }
+    // Proportional to the map, so a scan is paid for by the 10% of growth that follows it.
+    this._shedAgainAt = this.map.size + Math.max(1, Math.ceil(this.map.size * 0.1));
+    if (!this._overflowWarned) {
+      this._overflowWarned = true;
+      this.warn(
+        `[RateLimit] in-process store holds ${this.map.size} live buckets, over its target of ` +
+          `${this.maxSize}; keeping all of them (a live bucket is never evicted). Use ` +
+          'RATE_LIMIT_STORE=postgres if this is sustained.',
+      );
+    }
   }
 
   async sweep(nowSec) {

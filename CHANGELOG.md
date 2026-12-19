@@ -26,6 +26,7 @@ pinned.
 ### Fixed
 
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
+- The in-process rate-limit store (`MemoryStore`) no longer evicts a bucket whose window is still open (#894). Past its 10,000-bucket target it sorted every bucket by `resetAt` and deleted the earliest whether or not its window had closed, so a caller's live counter, including the 24-hour fee bucket that is the daily spend ceiling, restarted at zero once enough other live buckets existed (the bucket just incremented could be among them). It now drops only buckets whose window has closed, and when every bucket is live the map grows past the target and logs one warning per overflow (no bucket id in it) instead of failing the increment, which the limiter would treat as "count not recorded".
 - CRDT rate-limit stores retry database synchronization while degraded and recover
   automatically when connectivity returns. Vault credential refreshes are shared
   across concurrent callers, and failed refreshes no longer return expired leases

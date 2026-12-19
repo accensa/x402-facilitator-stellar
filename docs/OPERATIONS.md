@@ -43,6 +43,15 @@ multi-replica deployments set `RATE_LIMIT_STORE=postgres` with `DATABASE_URL`
 so all replicas share one combined limit and the daily fee ceiling survives
 restarts — see docs/DEPLOYMENT.md ("Shared Rate-Limit State").
 
+The in-process store targets 10,000 buckets. Past that it drops buckets whose
+window has closed and **never drops one whose window is still open** (#894): a
+live bucket is a count a caller is held to, and the 24-hour fee bucket is the
+spend ceiling itself. If every bucket is live the map grows past its target and
+logs one `[RateLimit] in-process store holds N live buckets` warning per
+overflow (never a bucket id). Memory stays bounded because every bucket leaves
+with its window; a sustained warning means many distinct callers, which is the
+case for `RATE_LIMIT_STORE=postgres`.
+
 ## Configuration
 
 ### API keys
