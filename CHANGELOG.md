@@ -26,6 +26,7 @@ pinned.
 ### Fixed
 
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
+- A `sendTransaction` that never left the process is no longer reported as submitted. The request's `submitted` flag was set as soon as the body was recognised, so a refused connection, a DNS failure or a connect timeout still turned a timed-out settle into `submitted_outcome_unknown`. The flag is now set just before each dial and undone only for failures that prove nothing was written; a reset or socket error keeps it, and the retry count and the breaker bypass are unchanged (#933).
 - CRDT rate-limit stores retry database synchronization while degraded and recover
   automatically when connectivity returns. Vault credential refreshes are shared
   across concurrent callers, and failed refreshes no longer return expired leases
