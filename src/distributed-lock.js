@@ -42,6 +42,23 @@ import crypto from 'node:crypto';
 const require = createRequire(import.meta.url);
 
 /**
+ * Per-call Redlock settings for acquire(): a single quorum attempt.
+ *
+ * The acquire path has ONE retry budget, owned by the deadline loop in
+ * withRedlock. When the Redlock client also retried inside acquire(), the two
+ * budgets nested: each outer attempt could spend the whole inner budget
+ * before the deadline was looked at again, so a contended acquire could wait
+ * a multiple of acquireTimeoutMs before LockAcquireTimeoutError arrived, and
+ * the request timeout fired first with a different reason. The jitter the
+ * client used to add between attempts now lives in the outer loop's delay.
+ *
+ * Passed per call rather than set on the client so lock.extend() keeps the
+ * client's retries: an extension that fails once would otherwise abort the
+ * protected operation with LockLostError.
+ */
+const ACQUIRE_ONCE = Object.freeze({ retryCount: 0 });
+
+/**
  * Raised when a lock could not be acquired within the configured timeout. The
  * transport maps this onto its own reason code rather than a bare 500 — see
  * src/app.js.
@@ -227,11 +244,15 @@ export function createDistributedLock({
   // redlock v5 ships ESM; require() lands its default under .default.
   const mod = require('redlock');
   const Redlock = mod.default ?? mod;
+  // These client-level retry settings now apply to lock.extend() only.
+  // acquire() passes ACQUIRE_ONCE so the acquire path keeps one retry budget;
+  // see withRedlock.
+  const retryJitterMs = Math.min(200, retryDelayMs);
   const redlock = new Redlock(clients, {
     driftFactor: 0.01,
     retryCount: Math.max(1, Math.ceil(acquireTimeoutMs / retryDelayMs)),
     retryDelay: retryDelayMs,
-    retryJitter: Math.min(200, retryDelayMs),
+    retryJitter: retryJitterMs,
   });
 
   redlock.on('clientError', err => warn(`distributed-lock: redis client error: ${err.message}`));
@@ -258,13 +279,18 @@ export function createDistributedLock({
     const deadline = Date.now() + acquireTimeoutMs;
     for (;;) {
       try {
-        lock = await redlock.acquire([key], ttlMs);
+        lock = await redlock.acquire([key], ttlMs, ACQUIRE_ONCE);
         break;
       } catch {
-        if (Date.now() >= deadline) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
           throw new LockAcquireTimeoutError(key, acquireTimeoutMs);
         }
-        await new Promise(r => setTimeout(r, retryDelayMs));
+        // Jittered so contending replicas do not retry in lockstep, and never
+        // longer than the time left, so the last attempt lands at the deadline
+        // instead of sleeping past it.
+        const delay = retryDelayMs + Math.floor(Math.random() * (retryJitterMs + 1));
+        await new Promise(r => setTimeout(r, Math.min(delay, remaining)));
       }
     }
 
