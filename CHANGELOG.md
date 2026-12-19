@@ -26,6 +26,7 @@ pinned.
 ### Fixed
 
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
+- A `CORS_ALLOWED_ORIGINS` entry that matches every origin (`.*`, `https://.*`, `http://.*`) is now refused at boot, naming the entry, instead of being reflected with `Access-Control-Allow-Credentials: true` for any site (#896). Each compiled pattern is tested against origins on the reserved `.invalid` TLD that no deployment owns, so the check is on what an entry matches, not how it is spelled. The compiled patterns are logged once at boot. Exact origins and merchant domain patterns keep working, and the credentials header still follows a specific match.
 - CRDT rate-limit stores retry database synchronization while degraded and recover
   automatically when connectivity returns. Vault credential refreshes are shared
   across concurrent callers, and failed refreshes no longer return expired leases
