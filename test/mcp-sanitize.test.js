@@ -245,6 +245,38 @@ describe('audit helpers', () => {
     assert.equal(out.url, 'https://example.com');
   });
 
+  test('sanitizeParamsForAudit keeps unrelated keys that merely contain a sensitive word', () => {
+    const out = sanitizeParamsForAudit({
+      key_id: 'kid-1',
+      token_count: 42,
+      keyboard: 'qwerty',
+      monkey: 'banana',
+      apiKey: 'k',
+      secret: 's',
+      authorization: 'Bearer x',
+    });
+    assert.equal(out.key_id, 'kid-1');
+    assert.equal(out.token_count, 42);
+    assert.equal(out.keyboard, 'qwerty');
+    assert.equal(out.monkey, 'banana');
+    assert.equal(out.apiKey, '[REDACTED]');
+    assert.equal(out.secret, '[REDACTED]');
+    assert.equal(out.authorization, '[REDACTED]');
+  });
+
+  test('sanitizeParamsForAudit keeps arrays as arrays and redacts objects inside them', () => {
+    const out = sanitizeParamsForAudit({
+      tags: ['a', 'b'],
+      items: [{ secret: 's', ok: 1 }, 'plain'],
+    });
+    assert.ok(Array.isArray(out.tags), 'tags must stay an array');
+    assert.deepEqual(out.tags, ['a', 'b']);
+    assert.ok(Array.isArray(out.items), 'items must stay an array');
+    assert.equal(out.items[0].secret, '[REDACTED]');
+    assert.equal(out.items[0].ok, 1);
+    assert.equal(out.items[1], 'plain');
+  });
+
   test('createToolAuditLogger reports timing and success', async () => {
     const entries = [];
     const run = createToolAuditLogger((name, entry) => entries.push([name, entry]));

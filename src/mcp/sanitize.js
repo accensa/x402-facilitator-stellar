@@ -311,12 +311,17 @@ export function createToolAuditLogger(auditFn, { now = Date.now } = {}) {
 export function sanitizeParamsForAudit(params) {
   if (!params || typeof params !== 'object') return params;
 
+  if (Array.isArray(params)) {
+    return params.map(item =>
+      typeof item === 'object' && item !== null ? sanitizeParamsForAudit(item) : item,
+    );
+  }
+
   const redacted = { ...params };
   const sensitiveKeys = ['secret', 'key', 'token', 'password', 'private', 'authorization'];
 
   for (const key of Object.keys(redacted)) {
-    const lowerKey = key.toLowerCase();
-    if (sensitiveKeys.some(s => lowerKey.includes(s))) {
+    if (isSensitiveKey(key, sensitiveKeys)) {
       redacted[key] = '[REDACTED]';
     } else if (typeof redacted[key] === 'object' && redacted[key] !== null) {
       redacted[key] = sanitizeParamsForAudit(redacted[key]);
@@ -324,4 +329,26 @@ export function sanitizeParamsForAudit(params) {
   }
 
   return redacted;
+}
+
+/**
+ * True when a field name is a sensitive name, either whole or as a trailing
+ * word. Matches `secret` and `apiKey`, but not `key_id`, `keyword` or
+ * `token_count`: only a whole name or a word boundary counts.
+ *
+ * @param {string} key
+ * @param {string[]} sensitiveKeys
+ * @returns {boolean}
+ */
+function isSensitiveKey(key, sensitiveKeys) {
+  const lowerKey = key.toLowerCase();
+  return sensitiveKeys.some(s => {
+    if (lowerKey === s) return true;
+    const suffixed = key.slice(-s.length);
+    return (
+      lowerKey.endsWith(`_${s}`) ||
+      lowerKey.endsWith(`-${s}`) ||
+      suffixed === s[0].toUpperCase() + s.slice(1)
+    );
+  });
 }
