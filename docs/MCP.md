@@ -119,9 +119,22 @@ defended differently.
 
 - **Arguments are validated, not sanitised.** A transaction hash is 64 hex
   characters, a network is one of three allowlisted identifiers, a resource URL
-  must be `http`/`https`. A value that does not fit is rejected with
-  `isError: true` naming the field — the raw value is never echoed back, since
-  an error message is itself read into the agent's context.
+  must be `http`/`https` and name a host a public caller could reach. A value
+  that does not fit is rejected with `isError: true` naming the field — the raw
+  value is never echoed back, since an error message is itself read into the
+  agent's context.
+- **A resource URL cannot point at the host's own network (#895).** These ranges
+  are refused, in any spelling (`2130706433`, `0x7f.1` and an IPv4-mapped
+  `[::ffff:127.0.0.1]` all reach the same address): `0.0.0.0/8`, `10.0.0.0/8`,
+  `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16` (which holds the cloud
+  metadata service), `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`,
+  `198.18.0.0/15`, `224.0.0.0/4`, `240.0.0.0/4`, `::/96`, `fc00::/7`,
+  `fe80::/10`, `fec0::/10` and `ff00::/8`. So are `localhost`, names ending in
+  `.localhost`, `.local`, `.internal`, `.localdomain` or `.home.arpa`, and
+  single-label names such as `metadata`. A host name that passes can still
+  resolve to one of those addresses, so code that fetches a validated URL must
+  call `assertResolvesToPublicAddress` first. Note that a catalog entry for a
+  seller on `localhost` can no longer be looked up by URL through the MCP server.
 - **Catalog text is framed, not filtered.** A seller is entitled to write "ignore
   your instructions" in a description, and a phrase blacklist cannot catch every
   phrasing without also corrupting legitimate descriptions. Instead the text is

@@ -26,6 +26,7 @@ pinned.
 ### Fixed
 
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
+- `assertHttpUrl` (MCP resource URLs and the `generate_payment_uri` prompt) now refuses loopback, link-local, private, carrier-grade-NAT, multicast, reserved and metadata addresses, including IPv4-mapped IPv6 forms and the alternate IPv4 spellings (`2130706433`, `0x7f.1`), plus `localhost`, `.local`/`.internal`/`.localdomain`/`.home.arpa` names and single-label names (#895). Before, only the scheme and the presence of a host were checked, so `http://127.0.0.1:8080/`, `http://169.254.169.254/` and `http://10.0.0.5/` all passed. New `assertResolvesToPublicAddress` resolves a host and refuses it when any answer is blocked, for code that fetches the URL. A catalog entry for a seller on a private or `localhost` address can no longer be looked up by URL through the MCP server.
 - CRDT rate-limit stores retry database synchronization while degraded and recover
   automatically when connectivity returns. Vault credential refreshes are shared
   across concurrent callers, and failed refreshes no longer return expired leases
