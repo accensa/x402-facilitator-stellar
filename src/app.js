@@ -1637,6 +1637,11 @@ export async function createApp(
     } else if (err?.code === 'FST_ERR_CTP_BODY_TOO_LARGE') {
       status = 413;
       code = 'payload_too_large';
+    } else if (err?.code === 'settlement_store_unavailable' && status === 503) {
+      // The settlement store's own outage (#892): name it, so a client can
+      // tell a retryable dependency failure from an internal error. Only with
+      // the 503 the store error carries; the status itself is untouched.
+      code = 'settlement_store_unavailable';
     }
 
     const path = req.routeOptions?.url ?? req.raw.url?.split('?')[0];

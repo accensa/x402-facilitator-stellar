@@ -329,6 +329,25 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '503':
+          description: |
+            The durable settlement store could not be read, so the request was
+            refused before anything was submitted to the network. `errorReason`
+            is `settlement_store_unavailable`. A retry is safe: back off and
+            resend the same request with the same `Idempotency-Key` once the
+            store recovers; the key still deduplicates it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettleResponse'
+              examples:
+                storeUnavailable:
+                  value:
+                    success: false
+                    errorReason: settlement_store_unavailable
+                    errorMessage: 'Settlement store unavailable'
+                    transaction: ''
+                    network: 'stellar:testnet'
 
   /pact/submit:
     post:
