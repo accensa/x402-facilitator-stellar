@@ -1,4 +1,5 @@
 import { TESTNET } from '../config.js';
+import { matchTransactionToRecord } from './tx-match.js';
 
 const DEFAULT_TESTNET_RPC = 'https://soroban-testnet.stellar.org';
 
@@ -139,6 +140,27 @@ export async function reconcileUnknownSettlements(
       });
 
       const status = res?.result?.status;
+      if (status === 'SUCCESS' && record.scheme === 'exact') {
+        // SUCCESS only proves *a* transaction with this hash succeeded. Make
+        // sure it is the payment this record describes before notifying (#872).
+        // A missing envelope fails closed. Other schemes (e.g. pact) settle
+        // through different transactions and keep the previous behaviour.
+        const match = res.result.envelopeXdr
+          ? matchTransactionToRecord(res.result.envelopeXdr, record)
+          : { ok: false, field: 'envelope' };
+        if (!match.ok) {
+          warn(
+            `[Reconciliation] Transaction ${record.tx_hash} for settlement ${record.idempotency_key} does not match the recorded payment (${match.field}); not settling`,
+          );
+          await store.updateState(record.idempotency_key, 'failed', {
+            tx_hash: record.tx_hash,
+            error_reason: 'transaction_mismatch',
+            error_message: `On-chain transaction does not match the recorded payment (${match.field})`,
+          });
+          count++;
+          continue;
+        }
+      }
       if (status === 'SUCCESS') {
         // This settlement was settled on-chain without a completed /settle
         // response, so no notification was ever emitted — enqueue one through
