@@ -26,6 +26,7 @@ pinned.
 ### Fixed
 
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
+- `GET /readyz` no longer reports the whole instance not ready because one network is down (#897). `ok` is now true when at least one configured network can settle and the database, Redis and rate-limit backend are up, so a testnet RPC outage does not take an instance's pubnet capacity out of service. A network that is not ready stays reported as `networks.<network>.ready: false` and is now also named in a new `degraded_networks` array (empty when none), which is what to alert on for a single network's reachability or funding. The status strings are unchanged; the response is `503` once no network is ready.
 - CRDT rate-limit stores retry database synchronization while degraded and recover
   automatically when connectivity returns. Vault credential refreshes are shared
   across concurrent callers, and failed refreshes no longer return expired leases
