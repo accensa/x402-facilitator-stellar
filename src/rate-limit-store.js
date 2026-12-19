@@ -26,6 +26,34 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+
+/**
+ * A BIGINT count as an exact integer: a Number while it is a safe integer
+ * (every count a request bucket ever reaches, and every value the limiter
+ * already handled), and a BigInt above 2^53 - 1, where a Number would round.
+ *
+ * The fee bucket holds a day of stroops and can pass 2^53 on a busy instance.
+ * Reading it through Number() rounded it, so the ceiling check compared a
+ * rounded count with the configured limit and could pass or refuse wrongly.
+ * The type is chosen per value rather than always BigInt so the store's
+ * shape stays `{ count, resetAt }` with a Number count for every bucket that
+ * fits in one; the limiter does its arithmetic through exact helpers either
+ * way (see src/rate-limit.js).
+ *
+ * node-postgres returns BIGINT as a decimal string, and a pool that parses
+ * int8 returns a BigInt; both are read without going through a float.
+ *
+ * @param {string | number | bigint | null | undefined} raw
+ * @returns {number | bigint}
+ */
+export function exactCount(raw) {
+  if (raw === null || raw === undefined) return 0;
+  if (typeof raw === 'number') return raw;
+  const value = typeof raw === 'bigint' ? raw : BigInt(String(raw).trim());
+  return value <= MAX_SAFE && value >= -MAX_SAFE ? Number(value) : value;
+}
+
 /**
  * The default store: a plain Map in the process. A free testnet instance must
  * start with no database and no configuration; this is what makes that true,
@@ -130,7 +158,10 @@ export class PostgresStore {
       [bucketId, nowSec],
     );
     if (rows.length === 0) return undefined;
-    return { count: Number(rows[0].count), resetAt: Number(rows[0].reset_at ?? rows[0].resetAt) };
+    return {
+      count: exactCount(rows[0].count),
+      resetAt: Number(rows[0].reset_at ?? rows[0].resetAt),
+    };
   }
 
   /**
@@ -152,7 +183,10 @@ export class PostgresStore {
        RETURNING count, reset_at`,
       [bucketId, amount, resetAtSec, nowSec],
     );
-    return { count: Number(rows[0].count), resetAt: Number(rows[0].reset_at ?? rows[0].resetAt) };
+    return {
+      count: exactCount(rows[0].count),
+      resetAt: Number(rows[0].reset_at ?? rows[0].resetAt),
+    };
   }
 
   /** Expired windows are dead weight; called opportunistically by the limiter. */

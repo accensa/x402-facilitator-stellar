@@ -32,6 +32,7 @@ Reasons are separated into **Local Transport Reasons** (emitted by this server) 
 | `catalog_error` | An internal error occurred while cataloging the resource. | ⚠️ Maybe | Check logs; retry |
 | `internal_error` | An internal server error occurred. | ⚠️ Maybe | Backoff and retry |
 | `soroban_rpc_unreachable` | The Stellar RPC node is unreachable or the circuit breaker is open. | ✅ Yes | Exponential backoff and retry |
+| `settlement_store_unavailable` | The settlement store could not be read, so the settlement was refused before anything was submitted; retrying with the same Idempotency-Key is safe once the store recovers. | ✅ Yes | Back off and retry the `/settle` request with the same `Idempotency-Key` |
 | `lock_timeout` | Timed out acquiring the distributed lock for settlement. | ✅ Yes | Retry the `/settle` request |
 | `request_timeout` | The request timed out before completing. | ✅ Yes | Retry the request |
 | `submitted_outcome_unknown` | The settlement was submitted to the network, but timed out waiting for confirmation. | ⚠️ Maybe | Do NOT resubmit blindly; check transaction hash status on-chain |

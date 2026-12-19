@@ -36,6 +36,8 @@ export const LOCAL_REASONS = Object.freeze({
   catalog_error: 'An internal error occurred while cataloging the resource.',
   internal_error: 'An internal server error occurred.',
   soroban_rpc_unreachable: 'The Stellar RPC node is unreachable or the circuit breaker is open.',
+  settlement_store_unavailable:
+    'The settlement store could not be read, so the settlement was refused before anything was submitted; retrying with the same Idempotency-Key is safe once the store recovers.',
   lock_timeout: 'Timed out acquiring the distributed lock for settlement.',
   request_timeout: 'The request timed out before completing.',
   submitted_outcome_unknown:

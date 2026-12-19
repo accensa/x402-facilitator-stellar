@@ -38,6 +38,37 @@ function isValidCidr(entry) {
   return Number.isInteger(prefix) && prefix >= 0 && prefix <= (kind === 6 ? 128 : 32);
 }
 
+/**
+ * Counts from a shared store are exact integers: a Number while safe, a
+ * BigInt above 2^53 - 1 (see exactCount in src/rate-limit-store.js). Limit
+ * arithmetic therefore goes through BigInt whenever every operand is an
+ * integer, so a fee count near the top of the range is compared exactly
+ * instead of after rounding. Anything that is not an integer (an Infinity or
+ * fractional limit, a NaN count from a failed record) keeps the Number path
+ * it always had.
+ */
+function isIntegral(v) {
+  return typeof v === 'bigint' || Number.isInteger(v);
+}
+
+/** count + amount > limit, exactly when all three are integers. */
+function exceedsLimit(count, amount, limit) {
+  if (isIntegral(count) && isIntegral(amount) && isIntegral(limit)) {
+    return BigInt(count) + BigInt(amount) > BigInt(limit);
+  }
+  return Number(count) + Number(amount) > limit;
+}
+
+/**
+ * limit - used as a Number. The headroom never exceeds the configured limit,
+ * which is itself a Number, so converting the exact difference back is
+ * lossless whenever the limit is.
+ */
+function headroom(limit, used) {
+  if (isIntegral(limit) && isIntegral(used)) return Number(BigInt(limit) - BigInt(used));
+  return limit - Number(used);
+}
+
 export class RateLimiter {
   /**
    * @param {object} config - { global: {...}, keys: {...}, perNetwork: {...},
@@ -202,10 +233,14 @@ export class RateLimiter {
     }
     const resetAt = bucket?.resetAt ?? this._computeResetAt(now, windowSec);
     const count = bucket?.count ?? 0;
-    if (count + amount > limit) {
+    if (exceedsLimit(count, amount, limit)) {
       return { allowed: false, limit, remaining: 0, resetAt };
     }
-    return { allowed: true, limit, remaining: limit - count - amount, resetAt };
+    const used =
+      isIntegral(count) && isIntegral(amount)
+        ? BigInt(count) + BigInt(amount)
+        : Number(count) + Number(amount);
+    return { allowed: true, limit, remaining: headroom(limit, used), resetAt };
   }
 
   async _sweep(now) {
@@ -236,8 +271,9 @@ export class RateLimiter {
    * consumed so the advertised remaining is never above the true headroom.
    */
   _postRecordRemaining(limit, bucket) {
-    const count = Number.isFinite(bucket?.count) ? bucket.count : 1;
-    return Math.max(0, limit - count);
+    const raw = bucket?.count;
+    const count = typeof raw === 'bigint' || Number.isFinite(raw) ? raw : 1;
+    return Math.max(0, headroom(limit, count));
   }
 
   /**
@@ -405,7 +441,11 @@ export class RateLimiter {
       const now = Math.floor(Date.now() / 1000);
       try {
         const bucket = await this.store.get(this._getBucketId(ownerId, type, windowSec), now);
-        return bucket?.count ?? 0;
+        // GET /usage is JSON, which has no BigInt. A count past 2^53 is
+        // reported as the nearest Number: this is informational output, and
+        // the enforcement path above compares the exact value.
+        const count = bucket?.count ?? 0;
+        return typeof count === 'bigint' ? Number(count) : count;
       } catch {
         // Usage reporting is informational; a dead shared store must not turn
         // GET /usage into a 500. Report the last known zero rather than fail.

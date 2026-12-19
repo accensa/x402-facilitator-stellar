@@ -32,6 +32,14 @@ const PAYMENT_ROUTES = [
  */
 const TRANSPORT_STATUSES = new Set([400, 401, 403, 404, 405, 413, 415, 422, 429]);
 
+/**
+ * The one 5xx a payment route may document: a dependency outage that refused
+ * the request before any payment was attempted, never a payment outcome.
+ * `/settle` answers 503 when the durable settlement store cannot be read
+ * (#892); nothing has been submitted, and the body names the outage.
+ */
+const DEPENDENCY_OUTAGES = { '/settle': { status: '503', reason: 'settlement_store_unavailable' } };
+
 /** Reasons a transport-level rejection may carry in a 4xx body. */
 const TRANSPORT_REASONS = new Set([
   'invalid_request',
@@ -120,15 +128,28 @@ test('/settle 200 models the outcome in the body, not the status code', () => {
   );
 });
 
-test('the payment routes document no 402 and no 5xx', () => {
+test('the payment routes document no 402 and no 5xx beyond a dependency outage', () => {
   for (const { path } of PAYMENT_ROUTES) {
-    const codes = Object.keys(operation(path).responses).filter(code => code !== 'default');
+    const responses = operation(path).responses;
+    const codes = Object.keys(responses).filter(code => code !== 'default');
+    const outage = DEPENDENCY_OUTAGES[path];
     assert.equal(codes.includes('402'), false, `${path} must not model 402 Payment Required`);
     assert.deepEqual(
-      codes.filter(code => Number(code) >= 500),
+      codes.filter(code => Number(code) >= 500 && code !== outage?.status),
       [],
       `${path} must not model payment failure as a 5xx`,
     );
+    if (outage && codes.includes(outage.status)) {
+      const examples = responseExamples(responses[outage.status]);
+      assert.ok(examples.length > 0, `${path} ${outage.status} must show its body`);
+      for (const example of examples) {
+        assert.equal(
+          example.errorReason,
+          outage.reason,
+          `${path} ${outage.status} may only model the ${outage.reason} outage`,
+        );
+      }
+    }
   }
 });
 
@@ -139,6 +160,7 @@ test('every documented 4xx on a payment route is a transport-level rejection', (
       if (code === 'default') continue;
       const status = Number(code);
       if (status >= 200 && status < 300) continue;
+      if (code === DEPENDENCY_OUTAGES[path]?.status) continue;
 
       assert.ok(
         TRANSPORT_STATUSES.has(status),
