@@ -6,6 +6,9 @@ import { validatePaymentBody } from './request-validation.js';
 /** 256kb body cap, carried over unchanged from the Express transport. */
 export const BODY_LIMIT_BYTES = 256 * 1024;
 
+/** Highest x402 wire version this release serves; the schema's upper bound (#863). */
+const MAX_SUPPORTED_X402_VERSION = 2;
+
 /**
  * AJV schema for both payment routes.
  *
@@ -26,14 +29,18 @@ export const BODY_LIMIT_BYTES = 256 * 1024;
  *
  * `x402Version` is the one other top-level key the wire format defines
  * (`VerifyRequest` in @x402/core), so it is listed rather than rejected; the
- * transport does not read it, and the minimum keeps a nonsense value out.
+ * transport does not read it. The bounds keep a nonsense value out on both
+ * sides: the minimum is 1 and the maximum is 2, the highest wire version this
+ * release serves (`SUPPORTED_X402_VERSION` in src/pact-scheme.js and the `x402Version: 2`
+ * the HTTP surface answers with). A value above that, such as `10 ** 40`, is
+ * rejected here as `invalid_request` instead of reaching the scheme.
  */
 export const PAYMENT_BODY_SCHEMA = {
   type: 'object',
   required: ['paymentPayload', 'paymentRequirements'],
   additionalProperties: false,
   properties: {
-    x402Version: { type: 'integer', minimum: 1 },
+    x402Version: { type: 'integer', minimum: 1, maximum: MAX_SUPPORTED_X402_VERSION },
     paymentPayload: { type: 'object', maxProperties: 16 },
     paymentRequirements: {
       type: 'object',
