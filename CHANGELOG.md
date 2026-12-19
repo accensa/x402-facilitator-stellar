@@ -26,6 +26,7 @@ pinned.
 ### Fixed
 
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
+- `createDatabaseCredentialManager` returns `isStopped()` so a caller can tell a stopped manager from one that failed: after `stop()`, `getCredentials()` still returns what is cached (`null` if nothing was fetched) and never reaches Vault, and `isStopped()` says why (#932).
 - A pending idempotency claim is now taken over when its age equals `pendingTimeoutMs`, not one millisecond later. `_claimExpired` compared with `>`, so a claim at exactly the timeout was still live while the option documents the timeout as the age at which a claim may be taken over; it now uses `>=`. The default timeout is unchanged (#929).
 - CRDT rate-limit stores retry database synchronization while degraded and recover
   automatically when connectivity returns. Vault credential refreshes are shared
