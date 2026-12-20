@@ -126,9 +126,20 @@ export async function pollOutboxOnce({
         continue;
       }
       failed++;
-      const exhausted = row.attempts + 1 >= maxAttempts;
+      let attempts = row.attempts + 1;
+      let exhausted = false;
+      let markSucceeded = false;
       try {
-        await outbox.markFailed(row.id, err.message, maxAttempts);
+        const marked = await outbox.markFailed(row.id, err.message, maxAttempts);
+        markSucceeded = true;
+        if (typeof marked === 'number' && Number.isFinite(marked)) {
+          attempts = marked;
+        } else if (marked && typeof marked === 'object' && Number.isFinite(marked.attempts)) {
+          attempts = marked.attempts;
+        } else if (marked === null) {
+          markSucceeded = false;
+        }
+        exhausted = markSucceeded && attempts >= maxAttempts;
       } catch (markErr) {
         log(`[Outbox] markFailed for event ${row.event_id} failed: ${markErr.message}`);
       }
@@ -140,14 +151,14 @@ export async function pollOutboxOnce({
             type: row.type,
             payload: record,
             error: err.message,
-            deliveryAttempts: row.attempts + 1,
+            deliveryAttempts: attempts,
           });
         } catch (dlqErr) {
           log(`[DLQ] insert for event ${row.event_id} failed: ${dlqErr.message}`);
         }
       }
       log(
-        `[Outbox] publish failed for event ${row.event_id} (${Math.max(0, maxAttempts - (row.attempts + 1))} attempts left): ${err.message}`,
+        `[Outbox] publish failed for event ${row.event_id} (${Math.max(0, maxAttempts - attempts)} attempts left): ${err.message}`,
       );
     }
   }
