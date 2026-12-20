@@ -80,6 +80,37 @@ function rpcStub({
   return stub;
 }
 
+/** Builds an rpcCall stub that reports a distinct balance per signer address. */
+function multiSignerRpcStub(balances) {
+  const entries = new Map();
+  for (const [address, balance] of Object.entries(balances)) {
+    const accountId = Keypair.fromPublicKey(address).xdrAccountId();
+    const key = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId }));
+    const acct = new xdr.AccountEntry({
+      accountId,
+      balance: new xdr.Int64(balance),
+      seqNum: new xdr.SequenceNumber(new xdr.Int64(0)),
+      numSubEntries: 0,
+      inflationDest: null,
+      flags: 0,
+      homeDomain: '',
+      thresholds: Buffer.alloc(4, 1),
+      signers: [],
+      ext: new xdr.AccountEntryExt(0),
+    });
+    entries.set(key.toXDR('base64'), xdr.LedgerEntryData.account(acct).toXDR('base64'));
+  }
+
+  return async (_url, body) => {
+    if (body.method === 'getHealth') return { result: { status: 'healthy' } };
+    if (body.method === 'getLedgerEntries') {
+      const entry = entries.get(body.params.keys[0]);
+      return { result: { entries: entry ? [{ xdr: entry }] : [] } };
+    }
+    throw new Error(`unexpected method ${body.method}`);
+  };
+}
+
 describe('readiness checker', () => {
   test('healthy rpc and a funded signer are ready', async () => {
     const config = configWith([['stellar:testnet', 'http://rpc.test']]);
@@ -107,6 +138,67 @@ describe('readiness checker', () => {
     // The failing check and the network are both named — an operator reads the
     // body without correlating logs.
     assert.equal(net.checks.signer_funded.ok, false, 'signer check cannot succeed either');
+  });
+
+  test('the signer summary balance is the lowest across checked addresses (#879)', async () => {
+    const primary = Keypair.random();
+    const secondary = Keypair.random();
+    const config = {
+      networks: ['stellar:testnet'],
+      perNetwork: {
+        'stellar:testnet': {
+          rpcUrl: 'http://rpc.test',
+          secrets: [primary.secret(), secondary.secret()],
+        },
+      },
+      apiKeys: [],
+    };
+    const checker = createReadinessChecker(config, {
+      rpcCall: multiSignerRpcStub({
+        [primary.publicKey()]: 10_000_000_000,
+        [secondary.publicKey()]: 2_000_000,
+      }),
+      cacheTtlMs: 0,
+    });
+
+    const report = await checker.check();
+    const signer = report.networks['stellar:testnet'].checks.signer_funded;
+    assert.equal(signer.ok, true);
+    assert.equal(signer.balance_stroops, 2_000_000);
+    assert.deepEqual(
+      signer.signers.map(result => result.balance_stroops),
+      [10_000_000_000, 2_000_000],
+      'the per-signer detail still lists every checked address',
+    );
+  });
+
+  test('the failing signer summary still reports the lowest balance', async () => {
+    const primary = Keypair.random();
+    const underfunded = Keypair.random();
+    const config = {
+      networks: ['stellar:testnet'],
+      perNetwork: {
+        'stellar:testnet': {
+          rpcUrl: 'http://rpc.test',
+          secrets: [primary.secret(), underfunded.secret()],
+        },
+      },
+      apiKeys: [],
+    };
+    const checker = createReadinessChecker(config, {
+      rpcCall: multiSignerRpcStub({
+        [primary.publicKey()]: 10_000_000_000,
+        [underfunded.publicKey()]: 500,
+      }),
+      cacheTtlMs: 0,
+      minBalanceStroops: 1_000_000,
+    });
+
+    const report = await checker.check();
+    const signer = report.networks['stellar:testnet'].checks.signer_funded;
+    assert.equal(signer.ok, false);
+    assert.equal(signer.balance_stroops, 500);
+    assert.match(signer.error, /below floor 1000000/);
   });
 
   test('a missing or below-floor signer account fails readiness by name', async () => {

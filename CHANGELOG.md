@@ -25,6 +25,7 @@ pinned.
 
 ### Fixed
 
+- `GET /readyz` now reports the lowest signer balance as `networks.<network>.checks.signer_funded.balance_stroops`, across every pool signer and the optional fee-bump account, instead of the first signer's balance. The `signers` array still carries each account's own balance, so the summary names the account closest to the funding floor.
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
   resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
