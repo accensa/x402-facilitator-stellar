@@ -189,8 +189,9 @@ export function createMultiSignerEngine({
   }
 
   /**
-   * Records one co-signature. Duplicate signers do not double-count toward
-   * the threshold; unknown signers are refused when an allow-list is set.
+   * Records one co-signature. Repeating a signer's signature is a no-op, and a
+   * different one from the same signer is refused rather than replacing it;
+   * unknown signers are refused when an allow-list is set.
    */
   function addSignature(envelopeId, { signer, signature }) {
     const envelope = lookupEnvelope(envelopeId);
@@ -200,6 +201,10 @@ export function createMultiSignerEngine({
       throw new Error('signature requires a signature payload');
     if (envelope.requiredSigners && !envelope.requiredSigners.includes(signer)) {
       throw new Error(`signer "${signer}" is not an authorized co-signer for "${envelopeId}"`);
+    }
+    const recorded = envelope.signatures.get(signer);
+    if (recorded !== undefined && recorded !== signature) {
+      throw new Error(`signer "${signer}" already signed "${envelopeId}" with another signature`);
     }
     envelope.signatures.set(signer, signature);
     if (envelope.signatures.size >= envelope.threshold) envelope.status = 'complete';

@@ -41,8 +41,16 @@ describe('Multi-Signer Pool & Fee-Bump Signer (#9)', () => {
     engine.addSignature('env-1', { signer: 'cosigner-a', signature: 'sig-a' });
     assert.equal(engine.isComplete('env-1'), false);
     // Duplicate signer does not double-count.
-    engine.addSignature('env-1', { signer: 'cosigner-a', signature: 'sig-a2' });
+    engine.addSignature('env-1', { signer: 'cosigner-a', signature: 'sig-a' });
     assert.equal(engine.getEnvelope('env-1').collected, 1);
+    // A different signature from the same signer is refused, not swapped in (#924).
+    assert.throws(
+      () => engine.addSignature('env-1', { signer: 'cosigner-a', signature: 'sig-a2' }),
+      /already signed/,
+    );
+    assert.deepEqual(engine.getEnvelope('env-1').signatures, [
+      { signer: 'cosigner-a', signature: 'sig-a' },
+    ]);
     engine.addSignature('env-1', { signer: 'cosigner-b', signature: 'sig-b' });
     assert.equal(engine.isComplete('env-1'), true);
 
