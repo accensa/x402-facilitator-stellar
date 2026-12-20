@@ -123,6 +123,10 @@ export async function simulateRecoveryTest(worker) {
  * Used in tests to verify projection catches up accurately.
  */
 export async function processToCaughtUp(worker, maxIterations = 100) {
+  if (!Number.isInteger(maxIterations) || maxIterations < 0) {
+    throw new RangeError('maxIterations must be a non-negative integer');
+  }
+
   let iterations = 0;
   let lastLag = Infinity;
 
