@@ -29,6 +29,13 @@ function nowMs(now) {
   return typeof now === 'function' ? now() : Date.now();
 }
 
+/** A message for anything thrown, including a non-Error such as `undefined` or a string. */
+function errorMessage(reason) {
+  if (reason instanceof Error) return reason.message;
+  if (typeof reason?.message === 'string') return reason.message;
+  return String(reason);
+}
+
 /**
  * Builds a threshold multi-signer engine.
  *
@@ -234,39 +241,46 @@ export function createMultiSignerEngine({
     assertLive(envelope);
     if (!fetchImpl) throw new Error('no fetch implementation available for co-signer requests');
 
-    const results = await Promise.all(
-      endpoints.map(async endpoint => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
-        try {
-          const res = await fetchImpl(endpoint, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              envelopeId,
-              transactionXdr: envelope.transactionXdr,
-            }),
-            signal: controller.signal,
-            ...(tlsAgent ? { dispatcher: tlsAgent, agent: tlsAgent } : {}),
-          });
-          if (!res.ok) return { endpoint, ok: false, error: `co-signer HTTP ${res.status}` };
-          const body = await res.json();
-          if (!body?.signer || !body?.signature) {
-            return { endpoint, ok: false, error: 'co-signer reply missing signer/signature' };
-          }
-          const updated = addSignature(envelopeId, {
-            signer: body.signer,
-            signature: body.signature,
-          });
-          return { endpoint, ok: true, signer: body.signer, collected: updated.collected };
-        } catch (err) {
-          return { endpoint, ok: false, error: err.message };
-        } finally {
-          clearTimeout(timer);
+    async function requestOne(endpoint) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
+      try {
+        const res = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            envelopeId,
+            transactionXdr: envelope.transactionXdr,
+          }),
+          signal: controller.signal,
+          ...(tlsAgent ? { dispatcher: tlsAgent, agent: tlsAgent } : {}),
+        });
+        if (!res.ok) return { endpoint, ok: false, error: `co-signer HTTP ${res.status}` };
+        const body = await res.json();
+        if (!body?.signer || !body?.signature) {
+          return { endpoint, ok: false, error: 'co-signer reply missing signer/signature' };
         }
-      }),
+        const updated = addSignature(envelopeId, {
+          signer: body.signer,
+          signature: body.signature,
+        });
+        return { endpoint, ok: true, signer: body.signer, collected: updated.collected };
+      } catch (err) {
+        return { endpoint, ok: false, error: errorMessage(err) };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // allSettled, not all (#935): an endpoint whose handling throws past its own
+    // try/catch becomes that endpoint's failed result instead of rejecting the
+    // whole collection and discarding the other endpoints' results.
+    const settled = await Promise.allSettled(endpoints.map(endpoint => requestOne(endpoint)));
+    return settled.map((outcome, i) =>
+      outcome.status === 'fulfilled'
+        ? outcome.value
+        : { endpoint: endpoints[i], ok: false, error: errorMessage(outcome.reason) },
     );
-    return results;
   }
 
   /**
