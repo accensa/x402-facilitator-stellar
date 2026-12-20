@@ -28,6 +28,29 @@ function invalid(field, reason, message) {
   return { valid: false, field, reason, message };
 }
 
+/**
+ * A required string field on paymentRequirements. Missing, empty, and
+ * wrong-type values get distinct messages (#946): a client debugging a
+ * rejected body needs to know whether it forgot the field, sent it blank,
+ * or sent the wrong type, and collapsing those into one message sends it
+ * looking in the wrong place. The field and reason stay the same so
+ * existing branching on them is unaffected.
+ */
+function validateRequiredString(paymentRequirements, name) {
+  const field = `paymentRequirements.${name}`;
+  const value = paymentRequirements[name];
+  if (value === undefined) {
+    return invalid(field, 'invalid_request', `${field} is required`);
+  }
+  if (typeof value !== 'string') {
+    return invalid(field, 'invalid_request', `${field} must be a string`);
+  }
+  if (value === '') {
+    return invalid(field, 'invalid_request', `${field} must not be empty`);
+  }
+  return null;
+}
+
 function validatePaymentShape(body) {
   const { paymentPayload, paymentRequirements } = body ?? {};
 
@@ -41,19 +64,13 @@ function validatePaymentShape(body) {
       'paymentRequirements must be an object',
     );
   }
-  if (typeof paymentRequirements.scheme !== 'string' || paymentRequirements.scheme === '') {
-    return invalid(
-      'paymentRequirements.scheme',
-      'invalid_request',
-      'paymentRequirements.scheme must be a non-empty string',
-    );
+  const schemeError = validateRequiredString(paymentRequirements, 'scheme');
+  if (schemeError) {
+    return schemeError;
   }
-  if (typeof paymentRequirements.network !== 'string' || paymentRequirements.network === '') {
-    return invalid(
-      'paymentRequirements.network',
-      'invalid_request',
-      'paymentRequirements.network must be a non-empty string',
-    );
+  const networkError = validateRequiredString(paymentRequirements, 'network');
+  if (networkError) {
+    return networkError;
   }
 
   return { valid: true, paymentPayload, paymentRequirements };
