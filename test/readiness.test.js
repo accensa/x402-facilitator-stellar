@@ -109,6 +109,57 @@ describe('readiness checker', () => {
     assert.equal(net.checks.signer_funded.ok, false, 'signer check cannot succeed either');
   });
 
+  test('a network with no RPC URL fails as a configuration error without dialing', async () => {
+    const config = {
+      networks: ['stellar:pubnet'],
+      perNetwork: { 'stellar:pubnet': { secret: SECRET_A } },
+      apiKeys: [],
+    };
+    const calls = [];
+    const checker = createReadinessChecker(config, {
+      rpcCall: async (url, body) => {
+        calls.push({ url, body });
+        throw new Error('the missing-URL path must not dial');
+      },
+      cacheTtlMs: 0,
+    });
+
+    const report = await checker.check();
+    assert.equal(report.ok, false);
+    const net = report.networks['stellar:pubnet'];
+    assert.equal(net.ready, false);
+    assert.equal(net.checks.rpc_reachable.ok, false);
+    assert.equal(
+      net.checks.rpc_reachable.error,
+      'network stellar:pubnet has no RPC URL configured',
+    );
+    assert.equal(net.checks.signer_funded.ok, false);
+    assert.deepEqual(calls, [], 'no RPC call may be made for a target without a URL');
+  });
+
+  test('a testnet target with no RPC URL keeps the package default', async () => {
+    const config = {
+      networks: ['stellar:testnet'],
+      perNetwork: { 'stellar:testnet': { secret: SECRET_A } },
+      apiKeys: [],
+    };
+    const urls = [];
+    const stub = rpcStub();
+    const checker = createReadinessChecker(config, {
+      rpcCall: (url, body) => {
+        urls.push(url);
+        return stub(url, body);
+      },
+      cacheTtlMs: 0,
+    });
+
+    const report = await checker.check();
+    assert.equal(report.ok, true);
+    assert.equal(report.networks['stellar:testnet'].rpc_url, 'https://soroban-testnet.stellar.org');
+    assert.ok(urls.length >= 2);
+    assert.ok(urls.every(url => url === 'https://soroban-testnet.stellar.org'));
+  });
+
   test('a missing or below-floor signer account fails readiness by name', async () => {
     const config = configWith([['stellar:testnet', 'http://rpc.test']]);
 

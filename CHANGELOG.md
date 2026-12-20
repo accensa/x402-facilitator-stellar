@@ -25,6 +25,7 @@ pinned.
 
 ### Fixed
 
+- `GET /readyz` now reports `rpc_reachable.ok: false` with the configuration message `network <id> has no RPC URL configured` for a configured network without an RPC URL, instead of passing `undefined` to `fetch` and surfacing a raw `TypeError`. No RPC call is made for that network; the testnet package default is unchanged.
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
   resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).

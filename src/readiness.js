@@ -94,6 +94,9 @@ export function createReadinessChecker(
   let isShuttingDown = false;
 
   async function checkRpc(target) {
+    if (!target.rpcUrl) {
+      return { ok: false, error: `network ${target.network} has no RPC URL configured` };
+    }
     const res = await call(target.rpcUrl, {
       jsonrpc: '2.0',
       id: 1,
@@ -106,6 +109,9 @@ export function createReadinessChecker(
   }
 
   async function checkSignerAddress(rpcUrl, address) {
+    if (!rpcUrl) {
+      return { ok: false, address, error: 'network has no RPC URL configured' };
+    }
     try {
       const accountId = Keypair.fromPublicKey(address).xdrAccountId();
       const key = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId }));
