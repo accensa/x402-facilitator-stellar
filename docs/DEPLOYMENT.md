@@ -237,7 +237,9 @@ writes on the primary) — this is the zero-config default and always correct.
   dependency checks. Point container/orchestrator **restart** logic here.
 - `GET /readyz` — readiness. Checks each configured network's Soroban RPC
   reachability and the signer account's funded balance; returns `503` naming the
-  failing check per network when any is unhealthy. Results are cached
+  failing check per network when no configured network is ready (a network that is
+  down while another is ready is reported in `degraded_networks` and does not fail
+  the instance, #897). Results are cached
   (`READINESS_CACHE_TTL_MS`) and each check runs under its own timeout
   (`READINESS_TIMEOUT_MS`), independent of the ~12s retry budget in the payment
   path. Point load-balancer **traffic gating** here.
