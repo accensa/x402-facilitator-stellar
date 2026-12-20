@@ -336,7 +336,10 @@ describe('TRUST_PROXY list validation', () => {
 test('a junk X-Forwarded-For entry never becomes the client IP (#923)', () => {
   const peer = '10.0.0.1';
   const resolve = (xff, trust) =>
-    resolveClientIp({ socket: { remoteAddress: peer }, headers: { 'x-forwarded-for': xff } }, trust);
+    resolveClientIp(
+      { socket: { remoteAddress: peer }, headers: { 'x-forwarded-for': xff } },
+      trust,
+    );
 
   // Hop count and proxy list both fall back to the peer.
   assert.equal(resolve('not-an-ip', 1), peer);
