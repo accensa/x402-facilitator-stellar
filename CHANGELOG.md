@@ -25,6 +25,7 @@ pinned.
 
 ### Fixed
 
+- `backoffMsForAttempt` now throws a `RangeError` for attempt 0 or any other non-positive-integer attempt instead of returning `NaN` (#926).
 - The CRDT rate-limit store now rejects a zero, negative or non-finite increment amount with a `RangeError` (#925).
 - Multi-signer `addSignature` now refuses a second, different signature from the same signer instead of silently replacing the first; repeating the same signature is still accepted (#924).
 - `X-Forwarded-For` entries that are not IP addresses, and everything left of them, are now ignored, so junk can no longer become `req.ip` or a rate-limit key (#923).
