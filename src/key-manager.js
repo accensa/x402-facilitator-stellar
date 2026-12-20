@@ -73,7 +73,7 @@ export class KeyManager {
         state.retiredAt = Date.now();
         setTimeout(() => {
           this._purgeRetired();
-        }, this.retirementGraceMs).unref?.();
+        }, this.retirementGraceMs + 1).unref?.(); // the purge needs the window to be over
       }
     }
     this._purgeRetired();
@@ -84,7 +84,7 @@ export class KeyManager {
     for (const [generation, state] of this.generations) {
       if (
         generation !== this.currentGeneration &&
-        state.retiredAt + this.retirementGraceMs <= Date.now() &&
+        state.retiredAt + this.retirementGraceMs < Date.now() &&
         [...state.entries.values()].every(entry => entry.leases === 0)
       ) {
         this.generations.delete(generation);
