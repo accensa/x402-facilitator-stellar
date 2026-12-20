@@ -136,13 +136,21 @@ export function annotateSpan(attrs) {
 /**
  * Runs `fn` inside an active server request span extracted from incoming W3C headers.
  *
+ * Accepts either `(name, req, fn)` or `(name, req, reply, fn)`. When `reply`
+ * is provided (or returned by `fn`), records `http.status_code` from
+ * `reply.statusCode` before ending the span and marks `>= 500` responses as
+ * `SpanStatusCode.ERROR` while leaving `4xx` responses non-error (#917).
+ *
  * @template T
  * @param {string} name
  * @param {import('fastify').FastifyRequest} req
- * @param {(span: import('@opentelemetry/api').Span) => Promise<T>} fn
+ * @param {import('fastify').FastifyReply | ((span: import('@opentelemetry/api').Span) => Promise<T>)} replyOrFn
+ * @param {(span: import('@opentelemetry/api').Span) => Promise<T>} [maybeFn]
  * @returns {Promise<T>}
  */
-export async function withRequestSpan(name, req, fn) {
+export async function withRequestSpan(name, req, replyOrFn, maybeFn) {
+  const reply = typeof replyOrFn === 'function' ? undefined : replyOrFn;
+  const fn = typeof replyOrFn === 'function' ? replyOrFn : maybeFn;
   const parentCtx = propagation.extract(context.active(), req.headers);
   return tracer.startActiveSpan(
     name,
@@ -156,12 +164,34 @@ export async function withRequestSpan(name, req, fn) {
     parentCtx,
     async span => {
       try {
-        return await fn(span);
+        const result = await fn(span);
+        const statusCode =
+          typeof reply?.statusCode === 'number'
+            ? reply.statusCode
+            : typeof result?.statusCode === 'number'
+              ? result.statusCode
+              : undefined;
+        if (statusCode !== undefined) {
+          span.setAttribute('http.status_code', statusCode);
+          if (statusCode >= 500) {
+            span.setStatus({ code: SpanStatusCode.ERROR });
+          }
+        }
+        return result;
       } catch (err) {
-        span.setStatus({
-          code: SpanStatusCode.ERROR,
-          message: err instanceof Error ? err.message : String(err),
-        });
+        const errStatus =
+          typeof err?.statusCode === 'number' && err.statusCode >= 400
+            ? err.statusCode
+            : typeof reply?.statusCode === 'number' && reply.statusCode >= 400
+              ? reply.statusCode
+              : 500;
+        span.setAttribute('http.status_code', errStatus);
+        if (errStatus >= 500) {
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
         throw err;
       } finally {
         span.end();
