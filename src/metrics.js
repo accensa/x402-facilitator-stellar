@@ -117,11 +117,13 @@ class Histogram {
 }
 
 class Gauge {
-  constructor(name, help, labelNames) {
+  constructor(name, help, labelNames, { onUnderflow } = {}) {
     this.name = name;
     this.help = help;
     this.labelNames = labelNames;
     this.series = new Map();
+    this.underflowWarned = new Set();
+    this.onUnderflow = onUnderflow ?? (msg => console.warn(msg));
   }
 
   set(labels = {}, value) {
@@ -138,7 +140,14 @@ class Gauge {
   dec(labels = {}, value = 1) {
     const key = labelKey(labels);
     const current = this.series.get(key)?.value ?? 0;
-    this.set(labels, Math.max(0, current - value));
+    const next = current - value;
+    this.set(labels, next);
+    if (next < 0 && !this.underflowWarned.has(key)) {
+      this.underflowWarned.add(key);
+      this.onUnderflow(
+        `[metrics] gauge ${this.name}${labelString(this.labelNames, labels)} underflowed to ${next} (decrement without matching increment)`,
+      );
+    }
   }
 
   render() {
@@ -153,10 +162,13 @@ class Gauge {
 /**
  * Builds the metrics registry.
  *
+ * @param {object} [options]
+ * @param {(msg: string) => void} [options.warn] - sink for gauge underflow warnings
  * @returns {object} the registry with `.inc*` / `.observe*` / `.set*` mutators
  *   and a `.render()` that returns the full Prometheus exposition text.
  */
-export function createMetrics() {
+export function createMetrics({ warn } = {}) {
+  const gaugeOpts = warn ? { onUnderflow: warn } : undefined;
   const requests = new Counter(
     'x402_requests_total',
     'Total requests, labelled by route, network, outcome and reason.',
@@ -204,6 +216,7 @@ export function createMetrics() {
     'active_verifications',
     'Verifies currently in flight — the scale signal the HPA reads through the Prometheus Adapter (#118).',
     [],
+    gaugeOpts,
   );
   activeVerifications.set({}, 0);
 
