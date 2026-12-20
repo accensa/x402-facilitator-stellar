@@ -86,13 +86,17 @@ paths:
         per network: Soroban RPC reachability plus signer-account funding.
         Catalog-store trouble is reported but never fails readiness — a
         cataloging failure must never fail a payment, and readiness predicts
-        payment capability. Answers 503 while unhealthy or shutting down;
+        payment capability. `ok` is true when at least one configured network
+        can settle and the infrastructure is up; a network that is down while
+        another is ready is reported under `networks` and in
+        `degraded_networks` without failing the instance (#897). Answers 503
+        while no network can settle, or while shutting down;
         without a configured checker it answers 503 with reason
         `readiness_not_configured`.
       security: []
       responses:
         '200':
-          description: Ready to settle on every configured network.
+          description: Ready to settle on at least one configured network.
           content:
             application/json:
               schema:
@@ -1428,9 +1432,11 @@ components:
     ReadinessResponse:
       type: object
       description: |
-        Readiness per #100: `ok` is true only when every configured network
-        is ready. `networks` maps each network to its RPC-reachability and
-        signer-funding checks; catalog state is reported but never fails
+        Readiness per #100: `ok` is true when at least one configured network
+        is ready and the infrastructure is up (#897). `networks` maps each
+        network to its RPC-reachability and signer-funding checks;
+        `degraded_networks` names every network that is not ready. Catalog
+        state is reported but never fails
         readiness. Without a configured checker the answer is
         `{ok: false, status: 'not_ready', reason:
         'readiness_not_configured'}`.
@@ -1448,6 +1454,11 @@ components:
         networks:
           type: object
           additionalProperties: true
+        degraded_networks:
+          type: array
+          description: Networks that are not ready; empty when every network is.
+          items:
+            type: string
       additionalProperties: true
 
     DeadLetter:

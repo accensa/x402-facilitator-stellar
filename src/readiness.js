@@ -23,6 +23,16 @@
  * one into a burst of RPC calls across all replicas. Results are cached for
  * READINESS_CACHE_TTL_MS (default 5s).
  *
+ * THE RULE FOR `ok` (#897). An instance is ready when it can settle on at
+ * least one of its configured networks and its infrastructure (database,
+ * Redis, rate-limit backend) is up. A network that is down is reported as
+ * `ready: false` under `networks` and named in `degraded_networks`, but it does
+ * not take the instance out of service for the others: an instance serving
+ * pubnet and testnet must keep taking pubnet traffic through a testnet RPC
+ * outage. It is unready only when no network can settle. An alert on a
+ * network's own funding or reachability reads `networks.<n>.ready` or
+ * `degraded_networks`, not `ok`.
+ *
  * CATALOG RULE. Catalogue-store trouble is reported in the response but never
  * fails readiness: processCataloging establishes that a cataloguing failure
  * must never fail a payment, and readiness exists to predict payment
@@ -191,7 +201,11 @@ export function createReadinessChecker(
     for (const target of targets) {
       networks[target.network] = await checkNetwork(target);
     }
-    const networkReady = Object.values(networks).every(n => n.ready);
+    const networkList = Object.values(networks);
+    // At least one network can settle. A deployment with no networks at all has
+    // nothing to be unready for, so it keeps the old vacuous truth.
+    const networkReady = networkList.length === 0 || networkList.some(n => n.ready);
+    const degradedNetworks = networkList.filter(n => !n.ready).map(n => n.network);
 
     // Reported, never fatal: see CATALOG RULE above.
     let catalogState = null;
@@ -249,6 +263,7 @@ export function createReadinessChecker(
       status: ready ? 'ready' : 'not_ready',
       checked_at: new Date().toISOString(),
       networks,
+      degraded_networks: degradedNetworks,
       breakers: breakerStates(),
       ...(catalogState ? { catalog: catalogState } : {}),
       database: dbState,
