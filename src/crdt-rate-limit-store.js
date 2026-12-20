@@ -37,6 +37,15 @@ import { setInterval, clearInterval } from 'node:timers';
 
 const DEFAULT_SYNC_INTERVAL_MS = 10_000;
 
+/**
+ * How far apart, in seconds, a remote `reset_at` may be from the local one and
+ * still be read as the same window (#936). Each region computes its window end
+ * from its own clock, so two healthy regions can disagree by a second or two;
+ * the shortest window the limiter uses is 60 seconds, so this never reaches the
+ * next window.
+ */
+export const DEFAULT_RESET_SKEW_TOLERANCE_SEC = 2;
+
 export class CrdtRateLimitStore {
   /**
    * @param {object} options
@@ -45,6 +54,8 @@ export class CrdtRateLimitStore {
    * @param {string} [options.databaseUrl] - Postgres/CockroachDB connection string
    * @param {number} [options.syncIntervalMs] - how often to sync local state
    * @param {(msg: string) => void} [options.warn] - warning sink
+   * @param {number} [options.resetSkewToleranceSec] - clock skew, in seconds, within
+   *   which a remote window end still counts as this window (#936)
    */
   constructor({
     region,
@@ -53,8 +64,15 @@ export class CrdtRateLimitStore {
     syncIntervalMs = DEFAULT_SYNC_INTERVAL_MS,
     warn = msg => console.warn(msg),
     maxSize = 10000,
+    resetSkewToleranceSec = DEFAULT_RESET_SKEW_TOLERANCE_SEC,
   }) {
+    if (!Number.isInteger(resetSkewToleranceSec) || resetSkewToleranceSec < 0) {
+      throw new Error(
+        `CRDT resetSkewToleranceSec must be a non-negative integer, got "${resetSkewToleranceSec}"`,
+      );
+    }
     this.region = region;
+    this.resetSkewToleranceSec = resetSkewToleranceSec;
     this.pool = pool ?? null;
     this.databaseUrl = databaseUrl;
     this.warn = warn;
@@ -228,8 +246,14 @@ export class CrdtRateLimitStore {
         // strict equality against the numeric local window is always false
         // and cross-region increments are never merged.
         const remoteResetAt = Number(rows[0].reset_at);
-        // Only merge with remote if it's in the same window (same reset_at).
-        if (remoteResetAt === local.resetAt) {
+        // Only merge with remote if it's in the same window. Each region computes
+        // reset_at from its own clock, so the same window can differ by a second or
+        // two; within resetSkewToleranceSec it is the same window, and anything
+        // further apart is a different window and is never merged (#936).
+        if (
+          Number.isFinite(remoteResetAt) &&
+          Math.abs(remoteResetAt - local.resetAt) <= this.resetSkewToleranceSec
+        ) {
           return { count: Math.max(local.count, remoteCount), resetAt: local.resetAt };
         }
       }
