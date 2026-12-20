@@ -135,6 +135,7 @@ export class OutboxStore {
    * @param {number} [options.baseBackoffMs=1000] - initial backoff delay
    * @param {number} [options.maxBackoffMs=300000] - 5 minute cap
    * @param {() => Date} [options.now]
+   * @returns {Promise<number|null>} updated attempt count, or null when the row was not found
    */
   async markFailed(
     id,
@@ -143,7 +144,7 @@ export class OutboxStore {
     { baseBackoffMs = 1000, maxBackoffMs = 300_000, now = () => new Date() } = {},
   ) {
     // attempts is incremented on failure; backoff = base * 2^(newAttempts - 1)
-    await this.pool.query(
+    const { rows } = await this.pool.query(
       `UPDATE outbox_events SET
          attempts = attempts + 1,
          last_error = $2,
@@ -154,7 +155,8 @@ export class OutboxStore {
            ELSE $4::timestamptz + (LEAST($6::bigint, $5::bigint * (1::bigint << LEAST(attempts, 30)::int)) * INTERVAL '1 millisecond')
          END,
          updated_at = NOW()
-       WHERE id = $1`,
+       WHERE id = $1
+       RETURNING attempts`,
       [
         id,
         String(error ?? '').slice(0, 2000),
@@ -164,6 +166,7 @@ export class OutboxStore {
         maxBackoffMs,
       ],
     );
+    return rows[0]?.attempts ?? null;
   }
 
   /** Observable backlog (pending + unexpired claims). */
