@@ -15,6 +15,7 @@ pinned.
 
 ### Security
 
+- A source inside `RATE_LIMIT_ALLOWLIST` now bypasses only the request buckets on `/settle`, not the daily sponsored-fee ceiling. The allowlist is a trusted-source exemption from request rate limits; the fee ceiling is a spend control, so an allowlisted caller is refused with `fee_ceiling_exceeded` once the 24-hour stroop budget is spent (the bypass is still audited as `rate_limit_bypass`).
 - `createJwtVerifier` and `createAuthMiddlewareWithJwt` now require non-empty `issuer` and `audience`
   claims and refuse to start a JWT verifier without them, preventing tokens minted for another issuer
   or audience at the same JWKS from authenticating against payment routes (#914).
