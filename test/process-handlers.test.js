@@ -80,6 +80,81 @@ test('createProcessErrorHandlers is independent of any global process object', (
   assert.deepEqual(exits, [1]);
 });
 
+test('an async exit is awaited before the handler promise settles', async () => {
+  let release;
+  const gate = new Promise(resolve => {
+    release = resolve;
+  });
+  const order = [];
+  const logs = [];
+  const handlers = createProcessErrorHandlers({
+    log: message => logs.push(message),
+    exit: async code => {
+      order.push(`exit:${code}`);
+      await gate;
+      order.push('exit:done');
+    },
+  });
+
+  const pending = handlers.onUncaughtException(new Error('async boom'));
+
+  assert.equal(typeof pending?.then, 'function', 'handler returns the exit promise');
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /\[Fatal\] Uncaught exception/);
+  assert.deepEqual(order, ['exit:1'], 'exit starts synchronously before the gate is released');
+
+  release();
+  await pending;
+  assert.deepEqual(
+    order,
+    ['exit:1', 'exit:done'],
+    'the handler promise waits for the exit to finish',
+  );
+});
+
+test('a synchronous exit still runs synchronously and returns undefined', () => {
+  const logs = [];
+  const exits = [];
+  const handlers = createProcessErrorHandlers({
+    log: message => logs.push(message),
+    exit: code => exits.push(code),
+  });
+
+  const result = handlers.onUncaughtException(new Error('sync boom'));
+
+  assert.equal(result, undefined, 'fatal stays synchronous');
+  assert.equal(logs.length, 1);
+  assert.deepEqual(exits, [1]);
+});
+
+test('a second fatal event is ignored while an async exit is still pending', async () => {
+  let release;
+  const gate = new Promise(resolve => {
+    release = resolve;
+  });
+  const logs = [];
+  const exits = [];
+  const handlers = createProcessErrorHandlers({
+    log: message => logs.push(message),
+    exit: async code => {
+      exits.push(code);
+      await gate;
+    },
+  });
+
+  const pending = handlers.onUncaughtException(new Error('first async'));
+  handlers.onUnhandledRejection(new Error('second async'));
+
+  assert.equal(logs.length, 1, 'one diagnostic line, not two');
+  assert.equal(logs[0].includes('second async'), false);
+  assert.deepEqual(exits, [1], 'exit is requested exactly once');
+
+  release();
+  await pending;
+  assert.equal(logs.length, 1);
+  assert.deepEqual(exits, [1]);
+});
+
 test('server.js reports a bind failure and exits non-zero instead of dying silently', async t => {
   // Hold a port, then ask the server to bind it. 0.0.0.0 conflicts with the
   // held 0.0.0.0 binding, producing EADDRINUSE.
