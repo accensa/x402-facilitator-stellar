@@ -28,29 +28,6 @@ function invalid(field, reason, message) {
   return { valid: false, field, reason, message };
 }
 
-/**
- * A required string field on paymentRequirements. Missing, empty, and
- * wrong-type values get distinct messages (#946): a client debugging a
- * rejected body needs to know whether it forgot the field, sent it blank,
- * or sent the wrong type, and collapsing those into one message sends it
- * looking in the wrong place. The field and reason stay the same so
- * existing branching on them is unaffected.
- */
-function validateRequiredString(paymentRequirements, name) {
-  const field = `paymentRequirements.${name}`;
-  const value = paymentRequirements[name];
-  if (value === undefined) {
-    return invalid(field, 'invalid_request', `${field} is required`);
-  }
-  if (typeof value !== 'string') {
-    return invalid(field, 'invalid_request', `${field} must be a string`);
-  }
-  if (value === '') {
-    return invalid(field, 'invalid_request', `${field} must not be empty`);
-  }
-  return null;
-}
-
 function validatePaymentShape(body) {
   const { paymentPayload, paymentRequirements } = body ?? {};
 
@@ -64,13 +41,37 @@ function validatePaymentShape(body) {
       'paymentRequirements must be an object',
     );
   }
-  const schemeError = validateRequiredString(paymentRequirements, 'scheme');
-  if (schemeError) {
-    return schemeError;
+  // Missing, empty, and wrong-type scheme get distinct messages (#946): a
+  // client debugging a rejected body needs to know whether it forgot the
+  // field, sent it blank, or sent the wrong type. The field and reason stay
+  // the same so existing branching on them is unaffected.
+  if (paymentRequirements.scheme === undefined) {
+    return invalid(
+      'paymentRequirements.scheme',
+      'invalid_request',
+      'paymentRequirements.scheme is required',
+    );
   }
-  const networkError = validateRequiredString(paymentRequirements, 'network');
-  if (networkError) {
-    return networkError;
+  if (typeof paymentRequirements.scheme !== 'string') {
+    return invalid(
+      'paymentRequirements.scheme',
+      'invalid_request',
+      'paymentRequirements.scheme must be a string',
+    );
+  }
+  if (paymentRequirements.scheme === '') {
+    return invalid(
+      'paymentRequirements.scheme',
+      'invalid_request',
+      'paymentRequirements.scheme must not be empty',
+    );
+  }
+  if (typeof paymentRequirements.network !== 'string' || paymentRequirements.network === '') {
+    return invalid(
+      'paymentRequirements.network',
+      'invalid_request',
+      'paymentRequirements.network must be a non-empty string',
+    );
   }
 
   return { valid: true, paymentPayload, paymentRequirements };
