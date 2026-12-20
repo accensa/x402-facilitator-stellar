@@ -164,7 +164,10 @@ describe('assertNetwork allowlist', () => {
 describe('assertHttpUrl SSRF boundary (src/mcp/sanitize.js:193)', () => {
   test('accepts http and https', () => {
     assert.equal(assertHttpUrl('https://example.com/path').protocol, 'https:');
-    assert.equal(assertHttpUrl('http://127.0.0.1:3402/discovery/resources').hostname, '127.0.0.1');
+    assert.equal(
+      assertHttpUrl('http://seller.example.com:3402/pay').hostname,
+      'seller.example.com',
+    );
   });
 
   test('rejects non-http(s) protocols', () => {

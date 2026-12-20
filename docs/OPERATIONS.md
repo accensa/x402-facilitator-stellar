@@ -17,7 +17,14 @@ fix someone else's RPC). The Docker `HEALTHCHECK` targets this endpoint.
 
 Returns `200 { status: "ready", ... }` when the instance can settle right now,
 or `503 { ok: false, status: "not_ready", networks: {...} }` naming which check
-failed for which network. Per configured network it checks:
+failed for which network. The rule for `ok` (#897): the instance is ready when
+**at least one** configured network can settle and its database, Redis and
+rate-limit backend are up. A network that is down is reported as
+`networks.<network>.ready: false` and listed in `degraded_networks`, but it does
+not take the instance out of service for the others (a testnet RPC outage must
+not stop an instance serving pubnet). Alert on a single network's reachability
+or funding from `networks.<network>.ready` or `degraded_networks`, not from the
+status code. Per configured network it checks:
 
 | Check | Meaning of failure |
 |---|---|
@@ -203,7 +210,7 @@ You can optionally configure `FEE_BUMP_SECRET` (or `FEE_BUMP_SECRET_PUBNET`). Wh
 
 ### Signer Funding
 
-Every account in the pool (and the optional fee-bump account) must exist on-chain and be funded above `READINESS_FUNDING_FLOOR_STROOPS`. `GET /readyz` checks funding for all pool signers and reports 503 if any signer is underfunded.
+Every account in the pool (and the optional fee-bump account) must exist on-chain and be funded above `READINESS_FUNDING_FLOOR_STROOPS`. `GET /readyz` checks funding for all pool signers and reports that network as not ready (`networks.<network>.ready: false`, named in `degraded_networks`) if any of its signers is underfunded; the response is 503 once no configured network is ready.
 
 ### Stuck-Signer Detection & Observability
 

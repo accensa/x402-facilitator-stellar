@@ -137,21 +137,103 @@ describe('readiness checker', () => {
     assert.match(signer.error, /below floor 1000000/);
   });
 
-  test('per-network status, not one aggregate boolean', async () => {
-    const config = configWith([
-      ['stellar:testnet', 'http://good.rpc'],
-      ['stellar:pubnet', 'http://bad.rpc'],
-    ]);
+  // The rule for `ok` (#897): ready when at least one configured network can
+  // settle and the infrastructure is up. A down network is reported per network
+  // and in `degraded_networks`, but does not take the instance out of service.
+  const mixed = async (networks, { cacheTtlMs = 0, ...extra } = {}) => {
     const good = rpcStub();
-    const bad = rpcStub({ failDial: true });
+    const down = rpcStub({ failDial: true });
+    const config = configWith(networks.map(([n, state]) => [n, `http://${state}.rpc`]));
     const checker = createReadinessChecker(config, {
-      rpcCall: (url, body) => (url === 'http://good.rpc' ? good(url, body) : bad(url, body)),
-      cacheTtlMs: 0,
+      rpcCall: (url, body) => (url.includes('good') ? good(url, body) : down(url, body)),
+      cacheTtlMs,
+      ...extra,
     });
-    const report = await checker.check();
-    assert.equal(report.ok, false, 'one broken network makes the instance not ready');
+    return checker.check();
+  };
+
+  test('per-network status: one ready and one unready network keep the instance ready', async () => {
+    const report = await mixed([
+      ['stellar:testnet', 'good'],
+      ['stellar:pubnet', 'bad'],
+    ]);
+    assert.equal(report.ok, true, 'a down network must not take the instance out of service');
+    assert.equal(report.status, 'ready');
     assert.equal(report.networks['stellar:testnet'].ready, true);
     assert.equal(report.networks['stellar:pubnet'].ready, false);
+    assert.deepEqual(report.degraded_networks, ['stellar:pubnet']);
+  });
+
+  test('a testnet outage does not mark an instance serving pubnet unready (#897)', async () => {
+    const report = await mixed([
+      ['stellar:testnet', 'bad'],
+      ['stellar:pubnet', 'good'],
+    ]);
+    assert.equal(report.ok, true);
+    assert.equal(report.status, 'ready');
+    assert.equal(report.networks['stellar:pubnet'].ready, true);
+    assert.equal(report.networks['stellar:testnet'].ready, false);
+    assert.deepEqual(report.degraded_networks, ['stellar:testnet']);
+  });
+
+  test('the per-network detail of a down network stays in the response', async () => {
+    const report = await mixed([
+      ['stellar:testnet', 'bad'],
+      ['stellar:pubnet', 'good'],
+    ]);
+    const down = report.networks['stellar:testnet'];
+    assert.equal(down.checks.rpc_reachable.ok, false);
+    assert.match(down.checks.rpc_reachable.error, /ECONNREFUSED/);
+    assert.equal(down.checks.signer_funded.ok, false);
+    assert.equal(down.rpc_url, 'http://bad.rpc');
+  });
+
+  test('every network down is not ready, and each is named as degraded', async () => {
+    const report = await mixed([
+      ['stellar:testnet', 'bad'],
+      ['stellar:pubnet', 'bad'],
+    ]);
+    assert.equal(report.ok, false);
+    assert.equal(report.status, 'not_ready');
+    assert.deepEqual(report.degraded_networks, ['stellar:testnet', 'stellar:pubnet']);
+  });
+
+  test('every network ready reports no degraded networks', async () => {
+    const report = await mixed([
+      ['stellar:testnet', 'good'],
+      ['stellar:pubnet', 'good'],
+    ]);
+    assert.equal(report.ok, true);
+    assert.deepEqual(report.degraded_networks, []);
+  });
+
+  test('an unfunded signer on one network degrades it without failing the instance', async () => {
+    const funded = rpcStub();
+    const unfunded = rpcStub({ accountMissing: true });
+    const config = configWith([
+      ['stellar:testnet', 'http://funded.rpc'],
+      ['stellar:pubnet', 'http://unfunded.rpc'],
+    ]);
+    const report = await createReadinessChecker(config, {
+      rpcCall: (url, body) => (url.includes('unfunded') ? unfunded(url, body) : funded(url, body)),
+      cacheTtlMs: 0,
+    }).check();
+    assert.equal(report.ok, true);
+    assert.equal(report.networks['stellar:pubnet'].checks.signer_funded.ok, false);
+    assert.deepEqual(report.degraded_networks, ['stellar:pubnet']);
+  });
+
+  test('infrastructure down still fails readiness even when a network is ready', async () => {
+    const report = await mixed(
+      [
+        ['stellar:testnet', 'good'],
+        ['stellar:pubnet', 'bad'],
+      ],
+      { db: async () => ({ ok: false, error: 'db down' }) },
+    );
+    assert.equal(report.ok, false);
+    assert.equal(report.status, 'not_ready');
+    assert.equal(report.networks['stellar:testnet'].ready, true);
   });
 
   test('results are cached for the ttl; invalidation forces a re-dial', async () => {
