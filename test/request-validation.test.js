@@ -189,3 +189,55 @@ test('rejects paymentPayload.scheme mismatch in both directions with the same re
   assert.equal(pactReqExactPayload.reason, 'payload_requirements_mismatch');
   assert.match(pactReqExactPayload.message, /paymentPayload\.scheme/);
 });
+
+test('missing, empty, and non-string scheme get distinct messages (#946)', () => {
+  const { scheme: _omitted, ...withoutScheme } = VALID_REQUIREMENTS;
+  const missing = validatePaymentFields({
+    paymentPayload: VALID_PAYLOAD,
+    paymentRequirements: withoutScheme,
+  });
+  const empty = validatePaymentFields({
+    paymentPayload: VALID_PAYLOAD,
+    paymentRequirements: { ...VALID_REQUIREMENTS, scheme: '' },
+  });
+  const wrongType = validatePaymentFields({
+    paymentPayload: VALID_PAYLOAD,
+    paymentRequirements: { ...VALID_REQUIREMENTS, scheme: 123 },
+  });
+
+  for (const result of [missing, empty, wrongType]) {
+    assert.equal(result.valid, false);
+    assert.equal(result.field, 'paymentRequirements.scheme');
+    assert.equal(result.reason, 'invalid_request');
+  }
+  assert.match(missing.message, /is required/);
+  assert.match(empty.message, /must not be empty/);
+  assert.match(wrongType.message, /must be a string/);
+  assert.notEqual(missing.message, empty.message);
+});
+
+test('missing, empty, and non-string network get distinct messages (#946)', () => {
+  const { network: _omitted, ...withoutNetwork } = VALID_REQUIREMENTS;
+  const missing = validatePaymentFields({
+    paymentPayload: VALID_PAYLOAD,
+    paymentRequirements: withoutNetwork,
+  });
+  const empty = validatePaymentFields({
+    paymentPayload: VALID_PAYLOAD,
+    paymentRequirements: { ...VALID_REQUIREMENTS, network: '' },
+  });
+  const wrongType = validatePaymentFields({
+    paymentPayload: VALID_PAYLOAD,
+    paymentRequirements: { ...VALID_REQUIREMENTS, network: null },
+  });
+
+  for (const result of [missing, empty, wrongType]) {
+    assert.equal(result.valid, false);
+    assert.equal(result.field, 'paymentRequirements.network');
+    assert.equal(result.reason, 'invalid_request');
+  }
+  assert.match(missing.message, /is required/);
+  assert.match(empty.message, /must not be empty/);
+  assert.match(wrongType.message, /must be a string/);
+  assert.notEqual(missing.message, empty.message);
+});
