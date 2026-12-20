@@ -7,7 +7,9 @@
 // - src/pact-scheme.js: pact scheme verification/settlement reasons
 //   (fee_bump_signing_failed, transaction_failed, transaction_signing_failed,
 //   transaction_submission_failed, unexpected_settle_error, invalid_pact_stellar_*)
-export const LOCAL_REASONS = Object.freeze({
+const freezeReasonTable = table => Object.freeze(table);
+
+export const LOCAL_REASONS = freezeReasonTable({
   invalid_request:
     'The request body is malformed, missing required fields, or structurally impossible.',
   facilitator_error: 'An internal error occurred above the payment scheme processing layer.',
@@ -58,7 +60,7 @@ export const LOCAL_REASONS = Object.freeze({
     'The requested network is not served by this facilitator instance, whereas invalid_network is returned when the upstream scheme does not support the network.',
 });
 
-export const UPSTREAM_REASONS = Object.freeze({
+export const UPSTREAM_REASONS = freezeReasonTable({
   invalid_x402_version: 'The x402 protocol version is unsupported.',
   invalid_network: 'The specified network is unsupported.',
   invalid_exact_stellar_payload_malformed: 'The Stellar payload is malformed or cannot be parsed.',

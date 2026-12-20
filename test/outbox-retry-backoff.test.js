@@ -55,7 +55,7 @@ function createMockPool() {
             row.next_attempt_at = new Date(new Date(nowIso).getTime() + delay).toISOString();
           }
         }
-        return { rows: [] };
+        return row ? { rows: [{ attempts: row.attempts, status: row.status }] } : { rows: [] };
       }
 
       if (sql.includes('UPDATE outbox_events SET') && sql.includes("status = 'claimed'")) {
@@ -165,9 +165,10 @@ describe('OutboxStore retry backoff', () => {
     await store.ready;
 
     const id = pool.seed({ event_id: 'exhaust-1', attempts: 2 });
-    await store.markFailed(id, 'permanent error', 3);
+    const attempts = await store.markFailed(id, 'permanent error', 3);
 
     const row = pool.rows.get(id);
+    assert.equal(attempts, 3, 'markFailed returns the new attempt count from the store');
     assert.equal(row.attempts, 3);
     assert.equal(row.status, 'failed');
     assert.equal(row.next_attempt_at, null);

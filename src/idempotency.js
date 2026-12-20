@@ -149,7 +149,9 @@ export class MemoryIdempotencyStore {
     // A claim recorded without a timestamp cannot be shown to be live, so it is
     // treated as abandoned rather than blocking the key forever.
     if (!Number.isFinite(claim.claimedAt)) return true;
-    return this.now() - claim.claimedAt > this.pendingTimeoutMs;
+    // `>=`: a claim whose age has reached the timeout is abandoned, matching the
+    // option's contract ("age at which a pending claim ... may be taken over").
+    return this.now() - claim.claimedAt >= this.pendingTimeoutMs;
   }
 
   async complete(key, statusCode, response) {

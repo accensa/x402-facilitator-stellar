@@ -25,8 +25,13 @@ pinned.
 
 ### Fixed
 
+- Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
+  resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
 - `/metrics` (both the app route and the dedicated listener) now renders metric families sorted by name, so two scrapes of the same process diff cleanly when a metric is registered lazily. Every series is still present and each family keeps its own sample order; only the order of families changes (#949).
+- A `sendTransaction` that never left the process is no longer reported as submitted. The request's `submitted` flag was set as soon as the body was recognised, so a refused connection, a DNS failure or a connect timeout still turned a timed-out settle into `submitted_outcome_unknown`. The flag is now set just before each dial and undone only for failures that prove nothing was written; a reset or socket error keeps it, and the retry count and the breaker bypass are unchanged (#933).
+- `createDatabaseCredentialManager` returns `isStopped()` so a caller can tell a stopped manager from one that failed: after `stop()`, `getCredentials()` still returns what is cached (`null` if nothing was fetched) and never reaches Vault, and `isStopped()` says why (#932).
+- A pending idempotency claim is now taken over when its age equals `pendingTimeoutMs`, not one millisecond later. `_claimExpired` compared with `>`, so a claim at exactly the timeout was still live while the option documents the timeout as the age at which a claim may be taken over; it now uses `>=`. The default timeout is unchanged (#929).
 - CRDT rate-limit stores retry database synchronization while degraded and recover
   automatically when connectivity returns. Vault credential refreshes are shared
   across concurrent callers, and failed refreshes no longer return expired leases

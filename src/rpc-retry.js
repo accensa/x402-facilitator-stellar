@@ -65,6 +65,14 @@ const RETRYABLE = new Set([
   'UND_ERR_SOCKET',
 ]);
 
+/**
+ * Failures that prove no request bytes left the process: the connection was
+ * never made (refused, name not resolved, connect timed out). Any other failure
+ * (a reset, a socket error, a generic timeout) may have happened after the
+ * broadcast was written, so it does not clear the submitted flag.
+ */
+const NEVER_SENT = new Set(['ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT']);
+
 const RPC_RETRY_HANDLE = Symbol.for('x402.rpc-retry.handle');
 
 /**
@@ -305,12 +313,12 @@ export function installRpcRetry({
     // breaker. A settle whose broadcast went out must ride out a trip that
     // happens between its own retries.
     const protectedCall = isSendTransaction(input, init);
-    if (protectedCall) {
-      const store = requestState.getStore();
-      if (store) {
-        store.submitted = true;
-      }
-    }
+    // The request store's `submitted` flag lets a settle that times out be
+    // reported as "submitted, outcome unknown" rather than "failed". It is set
+    // just before each dial, so a timeout while the broadcast is in flight still
+    // counts, and undone only when the dial fails in a way that proves nothing
+    // was sent (NEVER_SENT). A refused connection therefore leaves it as it was.
+    const submitStore = protectedCall ? requestState.getStore() : undefined;
 
     if (!protectedCall && !gate(b, host)) {
       throw new RpcBreakerOpenError(host);
@@ -329,6 +337,9 @@ export function installRpcRetry({
       }
 
       let deadlineHandle;
+      // What the flag held before THIS dial: an earlier attempt that may have
+      // sent keeps it set when a later one is refused.
+      const submittedBeforeDial = submitStore?.submitted;
       try {
         let callInit = init;
         if (!protectedCall && Number.isFinite(deadline)) {
@@ -339,12 +350,14 @@ export function installRpcRetry({
           callInit = { ...init, signal: deadlineHandle.signal };
         }
 
+        if (submitStore) submitStore.submitted = true;
         const res = await call(input, callInit);
         recordSuccess(b, host);
         return res;
       } catch (err) {
         const code = err?.cause?.code ?? err?.code;
         lastError = err;
+        if (submitStore && NEVER_SENT.has(code)) submitStore.submitted = submittedBeforeDial;
         if (!RETRYABLE.has(code)) {
           break;
         }

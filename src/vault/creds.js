@@ -80,6 +80,9 @@ export function createDatabaseCredentialManager({
    * renewal window. Never throws while a cached lease exists.
    */
   async function ensureFresh() {
+    // Graceful degrade: a stopped manager still hands back what it has cached.
+    // `null` therefore means "stopped before any credentials were fetched" and a
+    // caller that gets it asks `isStopped()` to tell that from a failure.
     if (stopped) return cached;
     if (cached) {
       const remainingMs = cached.expiresAtMs === null ? Infinity : cached.expiresAtMs - now();
@@ -116,6 +119,15 @@ export function createDatabaseCredentialManager({
     timer = null;
   }
 
+  /**
+   * True once `stop()` has been called. The signal a caller of `getCredentials()`
+   * uses to tell shutdown (a `null` result, or cached credentials that will no
+   * longer refresh) from a manager that is merely waiting on Vault.
+   */
+  function isStopped() {
+    return stopped;
+  }
+
   /** Notifies `listener` with every freshly fetched credential (incl. the first). */
   function subscribe(listener) {
     listeners.add(listener);
@@ -124,6 +136,7 @@ export function createDatabaseCredentialManager({
 
   return {
     getCredentials: ensureFresh,
+    isStopped,
     start,
     stop,
     subscribe,
