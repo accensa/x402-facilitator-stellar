@@ -15,6 +15,7 @@ pinned.
 
 ### Security
 
+- A Bearer token that fails JWT verification is now refused with `401` and its JWT failure reason is kept in the audit record; it is no longer retried as an API key, so a key list that accepts a token-shaped value cannot authenticate a rejected token (#908).
 - `createJwtVerifier` and `createAuthMiddlewareWithJwt` now require non-empty `issuer` and `audience`
   claims and refuse to start a JWT verifier without them, preventing tokens minted for another issuer
   or audience at the same JWKS from authenticating against payment routes (#914).
@@ -25,6 +26,9 @@ pinned.
 
 ### Fixed
 
+- `executeInSandbox` now rejects with an `McpInputError` when a worker exits with code 0 without posting a result, instead of leaving the tool promise pending forever (#906). A message still settles the promise first, and a normal result still resolves.
+- `createSandboxedTool` refuses a function, closure or bound method at wrap time with an `McpInputError` that names the reason: its captured scope and `this` binding cannot cross into the worker. Only a non-empty handler name exported by the registry is supported (#907).
+- A new idempotent `shutdownTracing()` export awaits `sdk.shutdown()` so the OTLP exporter flushes the last spans on a graceful stop. The server awaits it after the request drain, and the wait is bounded by the OTLP exporter timeout; disabled tracing resolves immediately (#909).
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
   resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).

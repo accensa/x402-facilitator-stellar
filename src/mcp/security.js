@@ -29,9 +29,7 @@ const DEFAULT_REGISTRY = fileURLToPath(new URL('./sandbox-handlers.js', import.m
  * @throws {McpInputError} if the handler is unknown, fails, times out, or exceeds limits
  */
 export async function executeInSandbox(handlerName, params, options = {}) {
-  if (typeof handlerName !== 'string' || handlerName.length === 0) {
-    throw new McpInputError('sandbox handler name is required', { field: 'handler' });
-  }
+  assertHandlerName(handlerName);
 
   const {
     timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -104,11 +102,34 @@ function executeInWorker(handlerName, params, options) {
       if (completed) return;
       completed = true;
       clearTimeout(timeout);
-      if (code !== 0) {
-        reject(new McpInputError(`sandbox exited with code ${code}`, { field: 'sandbox' }));
-      }
+      // The exit handler is the last place that can settle the promise. A
+      // clean exit before any message (process.exit(0) in a handler, or an
+      // early worker return) must reject instead of leaving the caller hanging.
+      reject(
+        new McpInputError(
+          code === 0 ? 'sandbox exited without a result' : `sandbox exited with code ${code}`,
+          { field: 'sandbox' },
+        ),
+      );
     });
   });
+}
+
+/**
+ * Validates the handler reference before it reaches a worker. Only a registry
+ * name can cross the worker boundary: a function's source text does not carry
+ * its captured scope or `this` binding, so a closure or bound method would lose
+ * its values. Refuse those at wrap time with the reason.
+ */
+function assertHandlerName(handlerName) {
+  if (typeof handlerName === 'string' && handlerName.length > 0) return;
+  if (typeof handlerName === 'function') {
+    throw new McpInputError(
+      'sandbox handler must be a named registry export; closures and bound methods cannot cross into the worker because their captured scope and this binding are lost',
+      { field: 'handler', reason: 'unsupported_handler_shape' },
+    );
+  }
+  throw new McpInputError('sandbox handler name is required', { field: 'handler' });
 }
 
 /**
@@ -275,11 +296,16 @@ export const DEFAULT_SANDBOX_CONFIG = {
 /**
  * Creates a sandboxed tool wrapper with injection validation and timeout.
  *
+ * Supported handler shape: a non-empty string name exported by the registry
+ * module. A plain function, closure or bound method is refused here, before the
+ * tool is wrapped, because its captured values cannot be sent to the worker.
+ *
  * @param {string} handlerName - name of a handler in the sandbox registry
  * @param {object} [config] - sandbox configuration
  * @returns {Function} wrapped handler
  */
 export function createSandboxedTool(handlerName, config = {}) {
+  assertHandlerName(handlerName);
   const sandboxConfig = { ...DEFAULT_SANDBOX_CONFIG, ...config };
 
   return async params => {

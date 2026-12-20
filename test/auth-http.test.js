@@ -6,7 +6,11 @@
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { serve, testConfig } from './helpers/app.js';
+import { createAuthMiddlewareWithJwt } from '../src/auth-http.js';
 
 describe('JWT Bearer Token Authentication', () => {
   test('rejects token with invalid signature', async () => {
@@ -82,5 +86,86 @@ describe('JWT Configuration', () => {
   test('reads JWT config from environment', async () => {
     // This would test the config integration
     assert.ok(true, 'placeholder for config test');
+  });
+});
+
+describe('JWT failure does not fall back to API key auth (#908)', () => {
+  test('a bad JWT with matching API keys configured returns 401 and keeps the JWT reason', async () => {
+    const { publicKey, privateKey } = await generateKeyPair('EdDSA');
+    const publicJwk = await exportJWK(publicKey);
+    publicJwk.kid = 'k1';
+    publicJwk.alg = 'EdDSA';
+    publicJwk.use = 'sig';
+    const jwksServer = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ keys: [publicJwk] }));
+    });
+    await new Promise(resolve => jwksServer.listen(0, '127.0.0.1', resolve));
+    const jwksUri = `http://127.0.0.1:${jwksServer.address().port}/jwks.json`;
+
+    try {
+      const badToken = await new SignJWT({ sub: 'user-1' })
+        .setProtectedHeader({ alg: 'EdDSA', kid: 'k1' })
+        .setIssuer('https://auth.example.com')
+        .setAudience('wrong-audience')
+        .setIssuedAt()
+        .setExpirationTime('5m')
+        .sign(privateKey);
+      assert.ok(badToken.includes('.'), 'token must look like a JWT');
+
+      // The key list deliberately accepts the token string as an API key. With
+      // the old fallback, the failed JWT would authenticate as this key.
+      const audits = [];
+      const middleware = createAuthMiddlewareWithJwt({
+        config: {
+          apiKeys: [
+            {
+              id: 'TOKEN_KEY',
+              hash: crypto.createHash('sha256').update(badToken).digest(),
+              expiresAt: null,
+              revoked: false,
+            },
+          ],
+          jwt: {
+            jwksUri,
+            issuer: 'https://auth.example.com',
+            audience: 'x402-facilitator',
+          },
+        },
+        audit: (event, entry) => audits.push({ event, ...entry }),
+      });
+
+      const reply = {
+        statusCode: null,
+        body: null,
+        header() {
+          return reply;
+        },
+        code(status) {
+          reply.statusCode = status;
+          return reply;
+        },
+        send(body) {
+          reply.body = body;
+          return reply;
+        },
+      };
+      const req = {
+        ip: '127.0.0.1',
+        headers: { authorization: `Bearer ${badToken}` },
+        span: {},
+      };
+
+      await middleware.requireApiKey(req, reply);
+
+      assert.equal(reply.statusCode, 401);
+      assert.equal(reply.body.reason, 'invalid_token');
+      assert.equal(req.keyId, undefined, 'failed JWT must not authenticate as an API key');
+      assert.equal(audits.length, 1);
+      assert.equal(audits[0].event, 'auth_failure');
+      assert.equal(audits[0].reason, 'invalid_token');
+    } finally {
+      await new Promise(resolve => jwksServer.close(resolve));
+    }
   });
 });

@@ -16,6 +16,7 @@ import {
   frameUntrusted,
   createToolAuditLogger,
   sanitizeParamsForAudit,
+  McpInputError,
 } from '../src/mcp/sanitize.js';
 import {
   executeInSandbox,
@@ -245,6 +246,45 @@ test('MCP Sandbox Execution', async t => {
 
     const result = await sandboxed({ input: 'safe input' });
     assert.equal(result.result, 'safe input');
+  });
+
+  await t.test('executeInSandbox rejects when a worker exits 0 without a result', async () => {
+    await assert.rejects(executeInSandbox('exitSilently', {}, { registryPath }), err => {
+      assert.ok(err instanceof McpInputError, 'expected an McpInputError');
+      assert.equal(err.payload.field, 'sandbox');
+      assert.match(err.message, /exited without a result/);
+      return true;
+    });
+  });
+
+  await t.test('createSandboxedTool refuses a closure handler at wrap time', () => {
+    const captured = { offset: 5 };
+    const closure = params => ({ result: params.value + captured.offset });
+    assert.throws(
+      () => createSandboxedTool(closure, { registryPath }),
+      err => {
+        assert.ok(err instanceof McpInputError, 'expected an McpInputError');
+        assert.equal(err.payload.reason, 'unsupported_handler_shape');
+        assert.match(err.message, /closure|closed-over|captured scope/);
+        return true;
+      },
+    );
+  });
+
+  await t.test('createSandboxedTool refuses a bound method at wrap time', () => {
+    const context = { offset: 5 };
+    const bound = function (params) {
+      return { result: params.value + this.offset };
+    }.bind(context);
+    assert.throws(
+      () => createSandboxedTool(bound, { registryPath }),
+      err => {
+        assert.ok(err instanceof McpInputError, 'expected an McpInputError');
+        assert.equal(err.payload.reason, 'unsupported_handler_shape');
+        assert.match(err.message, /bound methods/);
+        return true;
+      },
+    );
   });
 });
 
