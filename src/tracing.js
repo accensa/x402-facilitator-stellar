@@ -133,6 +133,9 @@ export function annotateSpan(attrs) {
   }
 }
 
+/** Constant `http.route` placeholder used when a request matched no route (#918). */
+export const UNMATCHED_ROUTE = 'unmatched';
+
 /**
  * Runs `fn` inside an active server request span extracted from incoming W3C headers.
  *
@@ -149,7 +152,7 @@ export async function withRequestSpan(name, req, fn) {
     {
       attributes: {
         'http.method': req.method,
-        'http.route': req.routeOptions?.url ?? req.url?.split('?')[0],
+        'http.route': req.routeOptions?.url || UNMATCHED_ROUTE,
         'tenant.id': req.keyId ?? 'open',
       },
     },
