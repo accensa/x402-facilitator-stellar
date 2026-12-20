@@ -25,6 +25,7 @@ pinned.
 
 ### Fixed
 
+- `UnauthorizedError` now accepts an explicit failure code (`missing_auth_header`, `malformed_auth_header`, or `invalid_api_key`, the default) instead of always hardcoding `invalid_api_key`. Existing `(message, context, cause)` call sites still work, so callers constructing the public error class can carry the same reason the HTTP layer reports.
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
   resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).

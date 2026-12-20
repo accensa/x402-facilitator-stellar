@@ -38,8 +38,34 @@ export class NotFoundError extends FacilitatorError {
 }
 
 export class UnauthorizedError extends FacilitatorError {
-  constructor(message, context = null, cause) {
-    super(message, { code: 'invalid_api_key', context, cause });
+  /**
+   * @param {string} message
+   * @param {Record<string, unknown> | string | null} [context=null] - call
+   *   context; a string is accepted as the failure code, and an options object
+   *   `{ code, context, cause }` is also accepted
+   * @param {unknown} [cause]
+   * @param {string} [code='invalid_api_key'] - authentication failure reason,
+   *   e.g. `missing_auth_header` or `malformed_auth_header`
+   */
+  constructor(message, context = null, cause, code) {
+    if (
+      context &&
+      typeof context === 'object' &&
+      Object.keys(context).length > 0 &&
+      Object.keys(context).every(key => ['code', 'context', 'cause'].includes(key)) &&
+      ('code' in context || 'context' in context || 'cause' in context)
+    ) {
+      code = context.code;
+      cause = context.cause ?? cause;
+      context = context.context ?? null;
+    } else if (typeof context === 'string') {
+      code = context;
+      context = null;
+    } else if (typeof cause === 'string' && code === undefined) {
+      code = cause;
+      cause = undefined;
+    }
+    super(message, { code: code ?? 'invalid_api_key', context, cause });
   }
 }
 
@@ -86,8 +112,8 @@ export function rateLimitError(message, context = null) {
   return new RateLimitError(message, context);
 }
 
-export function unauthorizedError(message, context = null) {
-  return new UnauthorizedError(message, context);
+export function unauthorizedError(message, context = null, cause, code) {
+  return new UnauthorizedError(message, context, cause, code);
 }
 
 export function serviceUnavailableError(message, context = null) {
