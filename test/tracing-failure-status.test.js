@@ -1,13 +1,13 @@
 /**
- * Tracing span status for scheme results (#768).
+ * Tracing span status for scheme results (#768, #913).
  *
- * `tracedSchemeCall` wraps an upstream verify/settle call. Those calls do not
- * always throw on failure: a rejected settlement resolves with
- * `{ success: false, errorReason }` and a rejected verification with
- * `{ isValid: false, invalidReason }`. Marking every resolving call OK hid all
- * of those from the trace, so this file pins the result-driven status, the
- * failure attributes and the fact that a transaction ID is still attached
- * whenever the result carries one.
+ * `tracedSchemeCall` wraps an upstream verify/settle call. Normal payment
+ * rejections resolve with `{ success: false, errorReason }` or
+ * `{ isValid: false, invalidReason }` and are expected domain responses, not
+ * internal server faults. They attach rejection attributes (`x402.outcome`,
+ * `x402.rejected`, `x402.error.reason`, `x402.error.message`) while leaving
+ * the span status unset (non-error). Only thrown exceptions set
+ * `SpanStatusCode.ERROR`.
  *
  * Spans are captured with an in-memory exporter registered through the
  * standard OpenTelemetry global provider, so the assertions read the real span
@@ -43,8 +43,8 @@ async function capture(op, fn) {
   return { result, span: spans[0] };
 }
 
-describe('tracedSchemeCall span status follows the scheme result (#768)', () => {
-  test('a failed settlement is an ERROR span carrying the failure reason', async () => {
+describe('tracedSchemeCall separates payment rejections from internal errors (#913)', () => {
+  test('a rejected settlement leaves span status UNSET and records rejection attributes', async () => {
     const settlement = {
       success: false,
       errorReason: 'insufficient_funds',
@@ -56,18 +56,19 @@ describe('tracedSchemeCall span status follows the scheme result (#768)', () => 
 
     assert.equal(result, settlement, 'the resolved result is passed through unchanged');
     assert.equal(span.name, 'facilitator.settle');
-    assert.equal(span.status.code, SpanStatusCode.ERROR);
-    assert.equal(span.status.message, 'insufficient_funds');
+    assert.equal(span.status.code, SpanStatusCode.UNSET);
+    assert.equal(span.attributes['x402.outcome'], 'rejected');
+    assert.equal(span.attributes['x402.rejected'], true);
     assert.equal(span.attributes['x402.error.reason'], 'insufficient_funds');
     assert.equal(span.attributes['x402.error.message'], 'payer balance too low');
     assert.equal(
       span.attributes['x402.transaction.id'],
       'tx-failed-settle',
-      'transaction IDs are attached even on a failed settlement',
+      'transaction IDs are attached even on a rejected settlement',
     );
   });
 
-  test('a failed verification is an ERROR span carrying the failure reason', async () => {
+  test('a rejected verification leaves span status UNSET and keeps x402.error.reason', async () => {
     const verification = {
       isValid: false,
       invalidReason: 'invalid_exact_stellar_payload_signature',
@@ -77,20 +78,22 @@ describe('tracedSchemeCall span status follows the scheme result (#768)', () => 
 
     assert.equal(result, verification);
     assert.equal(span.name, 'facilitator.verify');
-    assert.equal(span.status.code, SpanStatusCode.ERROR);
-    assert.equal(span.status.message, 'invalid_exact_stellar_payload_signature');
+    assert.equal(span.status.code, SpanStatusCode.UNSET);
+    assert.equal(span.attributes['x402.outcome'], 'rejected');
+    assert.equal(span.attributes['x402.rejected'], true);
     assert.equal(span.attributes['x402.error.reason'], 'invalid_exact_stellar_payload_signature');
     assert.equal(span.attributes['x402.error.message'], 'signature does not match the payer');
   });
 
-  test('the reason is used as the message when the result carries no message', async () => {
+  test('the reason is used as the message when the rejection carries no message', async () => {
     const { span } = await capture('settle', async () => ({
       success: false,
       errorReason: 'settlement_rejected',
     }));
 
-    assert.equal(span.status.code, SpanStatusCode.ERROR);
-    assert.equal(span.status.message, 'settlement_rejected');
+    assert.equal(span.status.code, SpanStatusCode.UNSET);
+    assert.equal(span.attributes['x402.outcome'], 'rejected');
+    assert.equal(span.attributes['x402.rejected'], true);
     assert.equal(span.attributes['x402.error.reason'], 'settlement_rejected');
     assert.equal(span.attributes['x402.error.message'], 'settlement_rejected');
   });
@@ -103,6 +106,8 @@ describe('tracedSchemeCall span status follows the scheme result (#768)', () => 
     }));
 
     assert.equal(span.status.code, SpanStatusCode.OK);
+    assert.equal(span.attributes['x402.outcome'], 'ok');
+    assert.equal(span.attributes['x402.rejected'], undefined);
     assert.equal(span.attributes['x402.transaction.id'], 'tx-settled');
     assert.equal(span.attributes['x402.error.reason'], undefined);
     assert.equal(span.attributes['x402.error.message'], undefined);
@@ -115,6 +120,8 @@ describe('tracedSchemeCall span status follows the scheme result (#768)', () => 
     }));
 
     assert.equal(span.status.code, SpanStatusCode.OK);
+    assert.equal(span.attributes['x402.outcome'], 'ok');
+    assert.equal(span.attributes['x402.rejected'], undefined);
     assert.equal(span.attributes['x402.error.reason'], undefined);
   });
 
@@ -131,5 +138,6 @@ describe('tracedSchemeCall span status follows the scheme result (#768)', () => 
     assert.equal(spans.length, 1);
     assert.equal(spans[0].status.code, SpanStatusCode.ERROR);
     assert.equal(spans[0].status.message, 'rpc unreachable');
+    assert.equal(spans[0].attributes['x402.outcome'], 'error');
   });
 });

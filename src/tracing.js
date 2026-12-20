@@ -191,24 +191,26 @@ export async function tracedSchemeCall(op, network, fn, extraAttrs = {}) {
       if (result && result.transaction) {
         span.setAttribute('x402.transaction.id', result.transaction);
       }
-      // Scheme operations can fail through a resolved result instead of a throw:
-      // a failed settlement reports `success: false`, a failed verification
-      // `isValid: false`. Treating those as OK hides every rejection from the
-      // trace, so the span status follows the result, not just the call.
-      const failed = result != null && (result.success === false || result.isValid === false);
-      if (failed) {
+      // Scheme operations report normal payment rejections through a resolved
+      // result (`success: false` on settle, `isValid: false` on verify) rather
+      // than a throw. Record the rejection via attributes while leaving the
+      // span status unset (non-error) so normal client rejections do not turn
+      // traces red; only thrown internal failures set SpanStatusCode.ERROR (#913).
+      const rejected = result != null && (result.success === false || result.isValid === false);
+      if (rejected) {
         const reason = result.errorReason ?? result.invalidReason;
         const message = result.errorMessage ?? result.invalidMessage ?? reason;
-        span.setStatus(
-          reason ? { code: SpanStatusCode.ERROR, message: reason } : { code: SpanStatusCode.ERROR },
-        );
+        span.setAttribute('x402.outcome', 'rejected');
+        span.setAttribute('x402.rejected', true);
         if (reason != null) span.setAttribute('x402.error.reason', reason);
         if (message != null) span.setAttribute('x402.error.message', message);
       } else {
+        span.setAttribute('x402.outcome', 'ok');
         span.setStatus({ code: SpanStatusCode.OK });
       }
       return result;
     } catch (err) {
+      span.setAttribute('x402.outcome', 'error');
       span.setStatus({
         code: SpanStatusCode.ERROR,
         message: err instanceof Error ? err.message : String(err),
