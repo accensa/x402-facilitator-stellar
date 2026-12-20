@@ -103,6 +103,18 @@ test('an async exit is awaited before the handler promise settles', async () => 
   assert.match(logs[0], /\[Fatal\] Uncaught exception/);
   assert.deepEqual(order, ['exit:1'], 'exit starts synchronously before the gate is released');
 
+  let settled = false;
+  pending.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  await Promise.resolve();
+  assert.equal(settled, false, 'handler promise stays pending before the gate is released');
+
   release();
   await pending;
   assert.deepEqual(
