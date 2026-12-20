@@ -227,6 +227,7 @@ function fakePool() {
           r.lastError = error;
           r.status = r.attempts >= Number(maxAttempts) ? 'failed' : 'pending';
           r.claimedAtMs = null;
+          return { rows: [{ attempts: r.attempts, status: r.status }] };
         }
         return { rows: [] };
       }

@@ -182,3 +182,58 @@ describe('settlement event stream uses global event ids', () => {
     assert.equal(pool.checkpointId, 9);
   });
 });
+
+describe('checkpoint offset convention on resume (#947)', () => {
+  // The convention: the checkpoint stores the global id of the LAST event the
+  // worker consumed, and EventStreamReader.readBatch(fromOffset) is exclusive
+  // (`e.id > fromOffset`). So the reader resumes from the stored offset as it
+  // is, with no `+ 1`: adding one would skip the very next event, and storing a
+  // count of events instead of an id would do the same once ids have gaps.
+  test('after consuming one event, a restarted worker resumes at the next one', async () => {
+    const events = [
+      initiated(10, 1, 'settlement-A'),
+      initiated(11, 1, 'settlement-B'),
+      initiated(12, 1, 'settlement-C'),
+    ];
+    const pool = createGlobalStreamPool(events);
+
+    const first = new ProjectionWorker(pool, metrics, { log, batchSize: 1 });
+    await first.initialize();
+    await first.processBatch();
+    assert.equal(first.checkpoint.getOffset(), 10, 'stores the id consumed, not a count');
+    assert.equal(pool.checkpointId, 10);
+    assert.deepEqual([...pool.projections.keys()], ['settlement-A']);
+
+    // Restart: a new worker over the same persisted checkpoint.
+    const resumed = new ProjectionWorker(pool, metrics, { log, batchSize: 1 });
+    await resumed.initialize();
+    assert.equal(resumed.checkpoint.getOffset(), 10);
+    const next = await resumed.reader.readBatch(resumed.checkpoint.getOffset(), 1);
+    assert.deepEqual(
+      next.map(event => event.id),
+      [11],
+      'the first event read after resume is the one after the checkpoint',
+    );
+
+    await resumed.processBatch();
+    assert.equal(resumed.checkpoint.getOffset(), 11);
+    assert.deepEqual([...pool.projections.keys()].sort(), ['settlement-A', 'settlement-B']);
+
+    await resumed.processBatch();
+    assert.deepEqual([...pool.projections.keys()].sort(), [
+      'settlement-A',
+      'settlement-B',
+      'settlement-C',
+    ]);
+    assert.equal(resumed.checkpoint.getOffset(), 12);
+  });
+
+  test('a resume at the last offset reads nothing and does not re-read the consumed event', async () => {
+    const pool = createGlobalStreamPool([initiated(5, 1, 'settlement-A')]);
+    const worker = new ProjectionWorker(pool, metrics, { log, batchSize: 1 });
+    await worker.initialize();
+    await worker.processBatch();
+    assert.equal(worker.checkpoint.getOffset(), 5);
+    assert.deepEqual(await worker.reader.readBatch(5, 10), []);
+  });
+});

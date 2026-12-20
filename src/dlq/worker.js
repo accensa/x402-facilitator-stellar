@@ -80,6 +80,16 @@ export async function attemptRedelivery({
       await publish(row.payload);
       published = true;
     }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (isManual) {
+      return { delivered: false, error: message };
+    }
+    await dlq.markRetryFailed(row.id, message, retryOptions);
+    return { delivered: false, error: message };
+  }
+
+  try {
     await dlq.markResolved(row.id);
     if (row?.id !== undefined) {
       pendingResolve?.delete(row.id);
@@ -87,20 +97,13 @@ export async function attemptRedelivery({
     return { delivered: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (published) {
-      if (row?.id !== undefined) {
-        pendingResolve?.add(row.id);
-      }
-      log(
-        `[DLQ] markResolved failed after publish for message ${row?.message_id ?? row?.id}; skipping retry-failure bookkeeping and will retry resolution only: ${message}`,
-      );
-      return { delivered: true, resolved: false, error: message };
+    if (row?.id !== undefined) {
+      pendingResolve?.add(row.id);
     }
-    if (isManual) {
-      return { delivered: false, error: message };
-    }
-    await dlq.markRetryFailed(row.id, message, retryOptions);
-    return { delivered: false, error: message };
+    log(
+      `[DLQ] markResolved failed after publish for message ${row?.message_id ?? row?.id}; skipping retry-failure bookkeeping and will retry resolution only: ${message}`,
+    );
+    return { delivered: true, resolved: false, error: message };
   }
 }
 

@@ -124,6 +124,32 @@ describe('manual DLQ replay does not consume the retry budget (#716)', () => {
     assert.deepEqual(store.calls.markResolved, [store.state.id]);
     assert.equal(store.state.status, 'resolved');
   });
+
+  test('a manual resolution failure after publish does not consume the retry budget (#957)', async () => {
+    const store = makeStore(makeRow());
+    store.markResolved = async id => {
+      store.calls.markResolved.push(id);
+      throw new Error('resolution write failed');
+    };
+    const before = { ...store.state };
+
+    const result = await attemptRedelivery({
+      dlq: store,
+      row: { ...store.state },
+      publish: async () => {},
+      retryOptions: RETRY_OPTIONS,
+      isManual: true,
+      log: () => {},
+    });
+
+    assert.equal(result.delivered, true);
+    assert.equal(result.resolved, false);
+    assert.equal(result.error, 'resolution write failed');
+    assert.equal(store.calls.markRetryFailed.length, 0);
+    assert.equal(store.state.dlq_attempts, before.dlq_attempts);
+    assert.equal(store.state.next_retry_at, before.next_retry_at);
+    assert.equal(store.state.status, 'pending');
+  });
 });
 
 describe('automated DLQ replay still consumes the retry budget (#716)', () => {
