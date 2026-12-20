@@ -25,6 +25,7 @@ pinned.
 
 ### Fixed
 
+- Broadcast detection in `src/rpc-retry.js` now parses the JSON body and requires the top-level `method` to be exactly `sendTransaction`. A non-broadcast method whose params contain the word, or malformed JSON, is no longer treated as a broadcast and no longer bypasses the circuit breaker or marks the request as submitted. Batch arrays have no top-level `method` and are not classified as broadcasts (#922).
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
   resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
