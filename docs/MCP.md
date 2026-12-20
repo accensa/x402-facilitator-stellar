@@ -148,6 +148,38 @@ end up in an outbound request to the facilitator, so the scheme is checked
 before any request is made. Query parameters in a search URI are passed as
 values, never concatenated, so a URI cannot smuggle an extra parameter.
 
+### Worker-Thread Sandbox Boundary (#915)
+
+`src/mcp/security.js` (`executeInSandbox` / `createSandboxedTool`) runs
+registered tool handlers in a Node.js `worker_threads` worker. Its security
+boundary is deliberately scoped:
+
+> The worker-thread sandbox bounds heap memory, execution time, and result size
+> while stripping `process.env` for registered handlers, but it is a Node.js
+> worker thread in the same OS process — not a VM or container boundary against
+> filesystem, network, or native-addon access.
+
+Specifically:
+
+- **What it protects (worker mode):**
+  - Parent `process.env` is stripped (`env: {}`) by default, so facilitator or
+    payer signing keys are unreachable inside a sandboxed handler unless
+    explicitly allowlisted via `allowedEnv`.
+  - V8 heap limits (`resourceLimits`), execution timeout (`timeoutMs`), and
+    UTF-8 serialized result size limits (`maxPayloadSize`) cap runaway calls.
+  - Only handlers exported by the static registry (`src/mcp/sandbox-handlers.js`)
+    can be invoked by name; no dynamic code evaluation is performed.
+  - `process.exit()` inside a handler terminates only the worker thread and
+    rejects the call with `McpInputError` rather than terminating the host
+    process or hanging until timeout.
+- **What it does NOT protect:**
+  - It is **not** a sandbox for untrusted code. A worker thread still shares the
+    host process's OS privileges, Node.js built-ins, filesystem access, and
+    outbound network access. Only trusted, code-reviewed handlers belong in the
+    registry.
+  - Nested calls made from inside an existing worker (`!isMainThread`) fall back
+    to direct execution inside that worker thread and share its environment.
+
 ## Error Contract
 
 The MCP server follows the MCP spec's two-tier error handling, and the three

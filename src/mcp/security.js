@@ -1,8 +1,27 @@
 /**
- * Worker-thread sandbox for MCP tool execution (#417).
+ * Worker-thread sandbox for MCP tool execution (#417, #915).
  *
- * Provides isolation for external tool calls to prevent runaway executions
- * and limit blast radius of malicious tool inputs.
+ * Security boundary: The worker-thread sandbox bounds heap memory, execution
+ * time, and result size while stripping `process.env` for registered handlers,
+ * but it is a Node.js worker thread in the same OS process — not a VM or
+ * container boundary against filesystem, network, or native-addon access.
+ *
+ * What the sandbox protects (in worker mode):
+ * - Strips parent `process.env` by default (`env: {}`) so facilitator secrets
+ *   are not exposed to handlers unless explicitly allowlisted via `allowedEnv`.
+ * - Bounds V8 heap memory (`resourceLimits`), execution duration (`timeoutMs`),
+ *   and serialized result size (`maxPayloadSize`).
+ * - Executes only named handlers from the static registry (no `eval`/`new Function`).
+ * - Isolates `process.exit()` to the worker thread and rejects the call cleanly
+ *   instead of terminating the parent process or hanging.
+ *
+ * What the sandbox does NOT protect:
+ * - It is not a security boundary for untrusted code: a worker thread still
+ *   has access to Node.js built-ins, the host filesystem, outbound network,
+ *   and CPU/native resources. Only trusted, audited handlers belong in the
+ *   sandbox registry.
+ * - When called from inside an existing worker (`!isMainThread`), execution
+ *   falls back to the current thread and shares that worker's environment.
  */
 import { Worker, isMainThread } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,8 +32,36 @@ const MAX_PAYLOAD_SIZE = 1024 * 1024; // 1MB
 const DEFAULT_REGISTRY = fileURLToPath(new URL('./sandbox-handlers.js', import.meta.url));
 
 /**
- * Executes a registered tool handler inside a worker thread with timeout and
- * resource limits.
+ * Builds the environment object passed to a sandbox worker thread.
+ *
+ * Returns an empty object by default so the worker does not inherit parent
+ * `process.env` secrets (such as signing keys or API credentials). Only keys
+ * explicitly listed in `allowedEnv` that are defined in `process.env` are
+ * forwarded.
+ *
+ * @param {string[]} [allowedEnv] - optional allowlist of env var names to expose
+ * @param {Record<string, string | undefined>} [sourceEnv=process.env] - source env map
+ * @returns {Record<string, string>} filtered environment map
+ */
+export function buildWorkerEnv(allowedEnv, sourceEnv = process.env) {
+  const env = {};
+  if (!Array.isArray(allowedEnv)) {
+    return env;
+  }
+  for (const key of allowedEnv) {
+    if (typeof key === 'string' && key.length > 0 && Object.hasOwn(sourceEnv, key)) {
+      const value = sourceEnv[key];
+      if (typeof value === 'string') {
+        env[key] = value;
+      }
+    }
+  }
+  return env;
+}
+
+/**
+ * Executes a registered tool handler inside a worker thread with timeout,
+ * memory limits, and a stripped environment.
  *
  * The handler is named, not passed as code. The worker loads `registryPath`
  * and calls the function exported under that name, so nothing is evaluated.
@@ -25,6 +72,7 @@ const DEFAULT_REGISTRY = fileURLToPath(new URL('./sandbox-handlers.js', import.m
  * @param {number} [options.timeoutMs=30000] - execution timeout in milliseconds
  * @param {number} [options.maxPayloadSize=1048576] - max result payload size in bytes
  * @param {string} [options.registryPath] - registry module that exports `handlers`
+ * @param {string[]} [options.allowedEnv] - explicit allowlist of env vars to expose to the worker
  * @returns {Promise<object>} result from the handler
  * @throws {McpInputError} if the handler is unknown, fails, times out, or exceeds limits
  */
@@ -37,6 +85,7 @@ export async function executeInSandbox(handlerName, params, options = {}) {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     maxPayloadSize = MAX_PAYLOAD_SIZE,
     registryPath = DEFAULT_REGISTRY,
+    allowedEnv,
   } = options;
 
   // If already in a worker, execute directly (for nested calls or testing).
@@ -44,16 +93,25 @@ export async function executeInSandbox(handlerName, params, options = {}) {
     return executeDirectly(handlerName, params, { timeoutMs, maxPayloadSize, registryPath });
   }
 
-  return executeInWorker(handlerName, params, { timeoutMs, maxPayloadSize, registryPath });
+  return executeInWorker(handlerName, params, {
+    timeoutMs,
+    maxPayloadSize,
+    registryPath,
+    allowedEnv,
+  });
 }
 
 /**
- * Executes the named handler in a separate worker thread.
+ * Executes the named handler in a separate worker thread with a stripped
+ * environment and V8 heap limits.
  */
 function executeInWorker(handlerName, params, options) {
+  const { allowedEnv, ...workerOptions } = options;
+
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./sandbox-worker.js', import.meta.url), {
-      workerData: { handlerName, params, options },
+      workerData: { handlerName, params, options: workerOptions },
+      env: buildWorkerEnv(allowedEnv),
       resourceLimits: {
         maxOldGenerationSizeMb: 128,
         maxYoungGenerationSizeMb: 64,
@@ -104,7 +162,9 @@ function executeInWorker(handlerName, params, options) {
       if (completed) return;
       completed = true;
       clearTimeout(timeout);
-      if (code !== 0) {
+      if (code === 0) {
+        reject(new McpInputError('sandbox exited before returning a result', { field: 'sandbox' }));
+      } else {
         reject(new McpInputError(`sandbox exited with code ${code}`, { field: 'sandbox' }));
       }
     });
@@ -291,6 +351,7 @@ export function createSandboxedTool(handlerName, config = {}) {
       timeoutMs: sandboxConfig.timeoutMs,
       maxPayloadSize: sandboxConfig.maxPayloadSize,
       registryPath: sandboxConfig.registryPath,
+      allowedEnv: sandboxConfig.allowedEnv,
     });
 
     if (sandboxConfig.validateOutput) {
@@ -302,6 +363,7 @@ export function createSandboxedTool(handlerName, config = {}) {
 }
 
 export default {
+  buildWorkerEnv,
   executeInSandbox,
   createSandboxedTool,
   validateAgainstInjection,

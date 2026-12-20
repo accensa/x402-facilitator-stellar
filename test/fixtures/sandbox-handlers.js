@@ -16,4 +16,15 @@ export const handlers = {
     return { done: true };
   },
   echoInput: async params => ({ result: params.input }),
+  readEnv: async () => ({
+    keys: Object.keys(process.env).sort(),
+    secret: process.env.X402_SANDBOX_TEST_SECRET ?? null,
+    allowed: process.env.X402_SANDBOX_ALLOWED_VAR ?? null,
+  }),
+  exitZero: async () => {
+    process.exit(0);
+  },
+  exitNonZero: async () => {
+    process.exit(7);
+  },
 };
