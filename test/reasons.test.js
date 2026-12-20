@@ -1,6 +1,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { serve, testConfig, stubFacilitator, stubRateLimiter, VALID_BODY } from './helpers/app.js';
+import * as reasonsNamespace from '../src/reasons.js';
 import { LOCAL_REASONS, UPSTREAM_REASONS } from '../src/reasons.js';
 
 const ALL_VALID_REASONS = new Set([
@@ -179,6 +180,28 @@ describe('Exhaustive Rejection Reason Taxonomy', () => {
     } finally {
       await upstreamApp.close();
     }
+  });
+
+  test('reason tables stay frozen and cannot be replaced through the module namespace (#955)', () => {
+    const localSnapshot = { ...LOCAL_REASONS };
+    const upstreamSnapshot = { ...UPSTREAM_REASONS };
+
+    assert.equal(Object.isFrozen(LOCAL_REASONS), true);
+    assert.equal(Object.isFrozen(UPSTREAM_REASONS), true);
+    assert.equal(Reflect.set(reasonsNamespace, 'LOCAL_REASONS', {}), false);
+    assert.equal(Reflect.set(reasonsNamespace, 'UPSTREAM_REASONS', {}), false);
+    assert.throws(
+      () => Object.defineProperty(reasonsNamespace, 'LOCAL_REASONS', { value: {} }),
+      TypeError,
+    );
+    assert.throws(
+      () => Object.defineProperty(LOCAL_REASONS, 'invalid_request', { value: 'changed' }),
+      TypeError,
+    );
+    assert.equal(reasonsNamespace.LOCAL_REASONS, LOCAL_REASONS);
+    assert.equal(reasonsNamespace.UPSTREAM_REASONS, UPSTREAM_REASONS);
+    assert.deepEqual(LOCAL_REASONS, localSnapshot);
+    assert.deepEqual(UPSTREAM_REASONS, upstreamSnapshot);
   });
 
   test('Limiter, IP, and idempotency codes are documented in LOCAL_REASONS (#860)', () => {
