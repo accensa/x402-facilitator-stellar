@@ -250,6 +250,28 @@ describe('readiness checker', () => {
     assert.ok(stub.calls.length > 2, 'invalidated check dials again');
   });
 
+  test('a probe that was in flight during invalidate() is not cached', async () => {
+    const config = configWith([['stellar:testnet', 'http://rpc.test']]);
+    let release;
+    const gate = new Promise(resolve => (release = resolve));
+    let dbCalls = 0;
+    const checker = createReadinessChecker(config, {
+      rpcCall: rpcStub(),
+      cacheTtlMs: 60_000,
+      db: async () => {
+        if (++dbCalls === 1) await gate;
+        return { ok: true };
+      },
+    });
+
+    const stale = checker.check();
+    checker.invalidate();
+    release();
+    await stale;
+    await checker.check();
+    assert.equal(dbCalls, 2, 'the check after invalidate() probes again');
+  });
+
   test('catalogue trouble is reported but never fails readiness', async () => {
     const config = configWith([['stellar:testnet', 'http://rpc.test']]);
     const catalog = {

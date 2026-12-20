@@ -91,6 +91,8 @@ export function createReadinessChecker(
   });
 
   let cache = null;
+  // Bumped by invalidate(), so a probe already in flight cannot re-cache what it dropped.
+  let epoch = 0;
   let isShuttingDown = false;
 
   async function checkRpc(target) {
@@ -196,6 +198,7 @@ export function createReadinessChecker(
     }
     const fresh = cache && Date.now() - cache.checked_at_ms < cacheTtlMs;
     if (fresh) return cache.snapshot;
+    const startedIn = epoch;
 
     const networks = {};
     for (const target of targets) {
@@ -270,12 +273,13 @@ export function createReadinessChecker(
       redis: redisState,
       rate_limiter_backend: rateLimiterState,
     };
-    cache = { checked_at_ms: Date.now(), snapshot };
+    if (startedIn === epoch) cache = { checked_at_ms: Date.now(), snapshot };
     return snapshot;
   }
 
   /** Test/ops seam: drop the cache so the next check dials for real. */
   function invalidate() {
+    epoch += 1;
     cache = null;
   }
 
