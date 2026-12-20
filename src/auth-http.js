@@ -168,7 +168,12 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
 
           const keyId = payload.sub ?? payload.azp ?? 'jwt';
           if (req.span) req.span.keyId = keyId;
-          req.keyId = keyId.toUpperCase();
+          // A JWT subject is an opaque, case-sensitive identifier. Keep the
+          // issuer's spelling so two subjects that differ only in case remain
+          // distinct tenants in rate-limit buckets, usage and audit records
+          // (#912). Only API-key ids, which are issued uppercase, are
+          // normalised in the paths below.
+          req.keyId = keyId;
           annotateSpan({ 'tenant.id': req.keyId });
           req.scopes = scopes;
           req.jwtPayload = payload;
