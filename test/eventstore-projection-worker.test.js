@@ -223,6 +223,64 @@ describe('Standalone projection worker operator helpers', () => {
     });
   });
 
+  test('processToCaughtUp rejects a negative maxIterations (#958)', async () => {
+    let processed = 0;
+    const worker = {
+      checkpoint: { getOffset: () => 0 },
+      reader: {
+        async getMaxSequence() {
+          return 5;
+        },
+      },
+      async processBatch() {
+        processed++;
+      },
+    };
+
+    await assert.rejects(() => processToCaughtUp(worker, -1), RangeError);
+    assert.equal(processed, 0, 'a rejected cap must not process any batch');
+  });
+
+  test('processToCaughtUp with zero maxIterations processes nothing (#958)', async () => {
+    let processed = 0;
+    const worker = {
+      checkpoint: { getOffset: () => 0 },
+      reader: {
+        async getMaxSequence() {
+          return 5;
+        },
+      },
+      async processBatch() {
+        processed++;
+      },
+    };
+
+    const result = await processToCaughtUp(worker, 0);
+    assert.equal(processed, 0);
+    assert.equal(result.caughtUp, false);
+    assert.equal(result.iterations, 0);
+  });
+
+  test('processToCaughtUp enforces a positive iteration cap (#958)', async () => {
+    let offset = 0;
+    const worker = {
+      checkpoint: { getOffset: () => offset },
+      reader: {
+        async getMaxSequence() {
+          return 100;
+        },
+      },
+      async processBatch() {
+        offset++;
+      },
+    };
+
+    const result = await processToCaughtUp(worker, 3);
+    assert.equal(result.caughtUp, false);
+    assert.equal(result.iterations, 3);
+    assert.equal(result.offset, 3);
+  });
+
   test('simulateRecoveryTest reports recovered and mismatched checkpoints', async () => {
     for (const [offsets, recovered] of [
       [[7, 7], true],

@@ -52,16 +52,21 @@ test('a stale pending claim is abandoned and a retry can re-acquire it', async (
   assert.equal(duplicate.conflict, true);
 });
 
-test('a claim exactly at the timeout boundary is still live', async () => {
+test('a claim whose age equals the timeout is taken over, one millisecond younger is live', async () => {
   let clock = 0;
   const store = new MemoryIdempotencyStore({ pendingTimeoutMs: 5_000, now: () => clock });
   await store.begin('boundary');
 
-  clock = 5_000;
+  // The operator is `>=`: age == pendingTimeoutMs is the first moment the claim
+  // counts as abandoned, so "the age at which a claim may be taken over" is exact.
+  clock = 4_999;
   assert.equal((await store.begin('boundary')).conflict, true);
 
-  clock = 5_001;
-  assert.equal((await store.begin('boundary')).conflict, undefined);
+  clock = 5_000;
+  const takeover = await store.begin('boundary');
+  assert.equal(takeover.conflict, undefined);
+  assert.equal(takeover.replayed, false);
+  assert.deepEqual(store.records.get('boundary'), { pending: true, claimedAt: 5_000 });
 });
 
 test('completing a taken-over claim replays for later retries', async () => {
@@ -99,9 +104,9 @@ test('the default timeout is used when none is given', async () => {
   assert.equal(store.pendingTimeoutMs, DEFAULT_PENDING_CLAIM_TIMEOUT_MS);
   await store.begin('default-window');
 
-  clock = DEFAULT_PENDING_CLAIM_TIMEOUT_MS;
+  clock = DEFAULT_PENDING_CLAIM_TIMEOUT_MS - 1;
   assert.equal((await store.begin('default-window')).conflict, true);
-  clock = DEFAULT_PENDING_CLAIM_TIMEOUT_MS + 1;
+  clock = DEFAULT_PENDING_CLAIM_TIMEOUT_MS;
   assert.equal((await store.begin('default-window')).conflict, undefined);
 });
 
