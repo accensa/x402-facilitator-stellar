@@ -479,4 +479,30 @@ describe('POST /discovery/resources network allowlist (#871)', () => {
       await app.close();
     }
   });
+
+  test('accepts a discovery body without paymentRequirements (#954)', async () => {
+    let upserted = 0;
+    const catalog = stubCatalog({
+      upsertResource: async resource => {
+        upserted++;
+        return resource;
+      },
+    });
+    const app = await serve({
+      catalog,
+      config: testConfig({ networks: ['stellar:testnet'] }),
+    });
+    try {
+      const body = discoveryBody('stellar:testnet');
+      const res = await app.post('/discovery/resources', {
+        paymentPayload: body.paymentPayload,
+      });
+      assert.equal(res.status, 200);
+      const json = await res.json();
+      assert.equal(json.ok, true);
+      assert.equal(upserted, 1);
+    } finally {
+      await app.close();
+    }
+  });
 });

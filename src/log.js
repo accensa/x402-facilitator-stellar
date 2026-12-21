@@ -33,9 +33,21 @@ const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 };
  * never silently disables logging (which would hide a real outage).
  */
 export function parseLogLevel(value, fallback = 'info') {
-  if (typeof value !== 'string') return fallback;
+  const result = parseLogLevelReport(value, fallback);
+  return result.level;
+}
+
+/**
+ * Like parseLogLevel, but reports whether the input was invalid so callers can
+ * surface misconfiguration instead of silently falling back.
+ *
+ * @returns {{ level: string, invalid: boolean, raw: string|undefined }}
+ */
+export function parseLogLevelReport(value, fallback = 'info') {
+  if (typeof value !== 'string') return { level: fallback, invalid: false, raw: undefined };
   const v = value.trim().toLowerCase();
-  return v in LEVELS ? v : fallback;
+  if (v in LEVELS) return { level: v, invalid: false, raw: value };
+  return { level: fallback, invalid: true, raw: value };
 }
 
 function threshold(level) {
@@ -81,7 +93,13 @@ function routeOf(req) {
  * @returns {{ begin: Function, finish: Function }}
  */
 export function createRequestLog({ level = 'info', sink = msg => console.log(msg) } = {}) {
-  const minLevel = threshold(level);
+  const parsed = parseLogLevelReport(level);
+  if (parsed.invalid) {
+    console.warn(
+      `[Log] invalid LOG_LEVEL ${JSON.stringify(parsed.raw)}; falling back to "${parsed.level}"`,
+    );
+  }
+  const minLevel = threshold(parsed.level);
 
   /** Allocates a request span at the start of the request. */
   function begin(req) {

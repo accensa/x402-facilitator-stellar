@@ -1,7 +1,7 @@
 /**
  * Request body validation, schema definitions, and payload extraction for payment and discovery routes.
  */
-import { validatePaymentBody } from './request-validation.js';
+import { validatePaymentBody, validateDiscoveryBody } from './request-validation.js';
 
 /** 256kb body cap, carried over unchanged from the Express transport. */
 export const BODY_LIMIT_BYTES = 256 * 1024;
@@ -116,20 +116,25 @@ export function readPaymentBody(req, reply, config, route) {
  * @returns {{ paymentPayload: object, paymentRequirements: object } | null}
  */
 export function readDiscoveryBody(req, reply, config) {
+  // Discovery bodies may omit paymentRequirements, but they share the payment
+  // body schema. Ignore an AJV error that reports only that missing property
+  // so the discovery validator can decide what fields the body must carry.
+  const missingOnly = isOnlyMissingPaymentRequirements(req.validationError);
+  const validationError = missingOnly ? null : req.validationError;
   let result;
-  if (req.validationError) {
-    const detail = Array.isArray(req.validationError.validation)
-      ? req.validationError.validation[0]
+  if (validationError) {
+    const detail = Array.isArray(validationError.validation)
+      ? validationError.validation[0]
       : undefined;
     result = {
       valid: false,
       reason: 'invalid_request',
       message: detail?.message
         ? `${detail.instancePath ?? detail.params?.missingProperty ?? 'body'} ${detail.message}`.trim()
-        : (req.validationError.message ?? 'invalid request body'),
+        : (validationError.message ?? 'invalid request body'),
     };
   } else {
-    result = validatePaymentBody(req.body, config);
+    result = validateDiscoveryBody(req.body, config);
   }
 
   if (!result.valid) {
@@ -141,6 +146,16 @@ export function readDiscoveryBody(req, reply, config) {
   }
   return {
     paymentPayload: result.paymentPayload,
-    paymentRequirements: result.paymentRequirements,
+    paymentRequirements: result.paymentRequirements ?? {},
   };
+}
+
+/** True when validation failed only because paymentRequirements is omitted. */
+function isOnlyMissingPaymentRequirements(validationError) {
+  const errors = validationError?.validation;
+  if (!Array.isArray(errors) || errors.length === 0) return false;
+  return errors.every(
+    error =>
+      error?.keyword === 'required' && error?.params?.missingProperty === 'paymentRequirements',
+  );
 }
