@@ -144,9 +144,12 @@ export function readDiscoveryBody(req, reply, config) {
     });
     return null;
   }
+  const paymentRequirements =
+    result.paymentRequirements ??
+    (result.paymentPayload.network !== undefined ? { network: result.paymentPayload.network } : {});
   return {
     paymentPayload: result.paymentPayload,
-    paymentRequirements: result.paymentRequirements ?? {},
+    paymentRequirements,
   };
 }
 

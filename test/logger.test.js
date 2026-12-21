@@ -34,7 +34,7 @@ test('parseLogLevelReport surfaces invalid values and keeps the info fallback (#
     raw: '  error  ',
   });
 
-  for (const bad of ['', '   ', 'nonsense']) {
+  for (const bad of ['', '   ', 'nonsense', 'constructor', '__proto__']) {
     const result = parseLogLevelReport(bad);
     assert.equal(result.level, 'info');
     assert.equal(result.invalid, true);
@@ -52,6 +52,15 @@ test('createRequestLog warns about an invalid LOG_LEVEL and still uses info (#95
   const span = logger.begin({ headers: {}, routeOptions: { url: '/verify' } });
   logger.finish(span, { outcome: 'ok', reason: 'none' });
   assert.equal(lines.length, 1, 'info lines are still emitted with the fallback level');
+});
+
+test('createRequestLog redacts secrets in an invalid LOG_LEVEL warning (#952)', t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  createRequestLog({ level: 'Bearer super-secret-token', sink: () => {} });
+  assert.equal(warn.mock.callCount(), 1);
+  const message = warn.mock.calls[0].arguments[0];
+  assert.equal(message.includes('super-secret-token'), false);
+  assert.match(message, /\[REDACTED\]/);
 });
 
 test('redact masks authorization, cookies and *_secret at any depth', () => {

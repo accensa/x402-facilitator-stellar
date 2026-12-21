@@ -480,11 +480,11 @@ describe('POST /discovery/resources network allowlist (#871)', () => {
     }
   });
 
-  test('accepts a discovery body without paymentRequirements (#954)', async () => {
-    let upserted = 0;
+  test('accepts a discovery body without paymentRequirements and keeps its network (#954)', async () => {
+    let upsertedResource;
     const catalog = stubCatalog({
       upsertResource: async resource => {
-        upserted++;
+        upsertedResource = resource;
         return resource;
       },
     });
@@ -500,7 +500,36 @@ describe('POST /discovery/resources network allowlist (#871)', () => {
       assert.equal(res.status, 200);
       const json = await res.json();
       assert.equal(json.ok, true);
-      assert.equal(upserted, 1);
+      assert.equal(upsertedResource.network, 'stellar:testnet');
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('rejects a payload-only discovery body on an unserved network (#954)', async () => {
+    let upserted = 0;
+    const catalog = stubCatalog({
+      upsertResource: async resource => {
+        upserted++;
+        return resource;
+      },
+    });
+    const app = await serve({
+      catalog,
+      config: testConfig({ networks: ['stellar:testnet'] }),
+    });
+    try {
+      const body = discoveryBody('stellar:pubnet');
+      const res = await app.post('/discovery/resources', {
+        paymentPayload: body.paymentPayload,
+      });
+      assert.equal(res.status, 400);
+      const json = await res.json();
+      assert.deepEqual(json, {
+        error: 'unsupported_network',
+        reason: 'unsupported_network',
+      });
+      assert.equal(upserted, 0);
     } finally {
       await app.close();
     }

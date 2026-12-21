@@ -121,6 +121,17 @@ export function validateDiscoveryBody(body, config) {
   }
 
   const paymentRequirements = body?.paymentRequirements;
+  if (
+    paymentRequirements === undefined &&
+    paymentPayload.network !== undefined &&
+    !config.networks.includes(paymentPayload.network)
+  ) {
+    return invalid(
+      'paymentPayload.network',
+      'unsupported_network',
+      `network "${String(paymentPayload.network)}" is not served by this instance (serves: ${config.networks.join(', ')})`,
+    );
+  }
   if (paymentRequirements !== undefined) {
     if (!isPlainObject(paymentRequirements)) {
       return invalid(

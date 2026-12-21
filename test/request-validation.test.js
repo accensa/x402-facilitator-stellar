@@ -40,6 +40,24 @@ test('accepts a discovery body without paymentRequirements (#954)', () => {
   assert.deepEqual(result.paymentPayload, VALID_DISCOVERY_PAYLOAD);
 });
 
+test('rejects an unserved paymentPayload.network when requirements are absent (#954)', () => {
+  const result = validateDiscoveryBody(
+    { paymentPayload: { ...VALID_DISCOVERY_PAYLOAD, network: 'stellar:pubnet' } },
+    config,
+  );
+  assert.equal(result.valid, false);
+  assert.equal(result.field, 'paymentPayload.network');
+  assert.equal(result.reason, 'unsupported_network');
+});
+
+test('accepts a served paymentPayload.network when requirements are absent (#954)', () => {
+  const result = validateDiscoveryBody(
+    { paymentPayload: { ...VALID_DISCOVERY_PAYLOAD, network: 'stellar:testnet' } },
+    config,
+  );
+  assert.equal(result.valid, true);
+});
+
 test('rejects a discovery body missing paymentPayload (#954)', () => {
   const result = validateDiscoveryBody({ paymentRequirements: VALID_REQUIREMENTS }, config);
   assert.equal(result.valid, false);

@@ -46,7 +46,7 @@ export function parseLogLevel(value, fallback = 'info') {
 export function parseLogLevelReport(value, fallback = 'info') {
   if (typeof value !== 'string') return { level: fallback, invalid: false, raw: undefined };
   const v = value.trim().toLowerCase();
-  if (v in LEVELS) return { level: v, invalid: false, raw: value };
+  if (Object.hasOwn(LEVELS, v)) return { level: v, invalid: false, raw: value };
   return { level: fallback, invalid: true, raw: value };
 }
 
@@ -96,7 +96,7 @@ export function createRequestLog({ level = 'info', sink = msg => console.log(msg
   const parsed = parseLogLevelReport(level);
   if (parsed.invalid) {
     console.warn(
-      `[Log] invalid LOG_LEVEL ${JSON.stringify(parsed.raw)}; falling back to "${parsed.level}"`,
+      `[Log] invalid LOG_LEVEL ${JSON.stringify(redactKeys(parsed.raw))}; falling back to "${parsed.level}"`,
     );
   }
   const minLevel = threshold(parsed.level);

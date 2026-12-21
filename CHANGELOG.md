@@ -28,11 +28,14 @@ pinned.
 - `redact()` now trims key names before the sensitive-name check, so a headers object
   carrying `'authorization '` (trailing whitespace) is redacted instead of logged verbatim (#951).
 - Invalid `LOG_LEVEL` values are now surfaced via `parseLogLevelReport()` and a startup warning
-  while the `info` fallback remains unchanged (#952).
+  while the `info` fallback remains unchanged. The warning redacts secret-shaped values, and an
+  inherited property name such as `constructor` or `__proto__` is treated as invalid (#952).
 - The signer gauge (`x402_signer_active`) now decrements when `KeyManager._purgeRetired` removes
   a retired generation, so it tracks the live signer count instead of growing forever (#953).
 - Discovery registration bodies are validated with `validateDiscoveryBody`, so a valid body
-  without `paymentRequirements` is accepted while a missing `paymentPayload` still fails (#954).
+  without `paymentRequirements` is accepted while a missing `paymentPayload` still fails. A
+  payload-only body's `paymentPayload.network` is checked against the served networks and stored
+  on the catalog resource (#954).
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
   resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
