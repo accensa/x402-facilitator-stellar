@@ -14,9 +14,10 @@
  * memory only.
  */
 
-/** node-vault surfaces HTTP errors as err.response.statusCode (403 = token expired/denied). */
+/** node-vault surfaces HTTP errors as err.response.statusCode (401 or 403 = token expired/denied). */
 function isAuthFailure(err) {
-  return err?.response?.statusCode === 403;
+  const statusCode = err?.response?.statusCode;
+  return statusCode === 401 || statusCode === 403;
 }
 
 export function createVaultClient({
