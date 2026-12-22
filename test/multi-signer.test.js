@@ -70,6 +70,31 @@ describe('Multi-Signer Pool & Fee-Bump Signer (#9)', () => {
     assert.equal(submitted.length, 1);
   });
 
+  test('a late reply for an expired envelope never signs its successor (#924)', async () => {
+    let t = 1_000;
+    let reply;
+    const engine = createMultiSignerEngine({
+      coSignerEndpoints: ['https://cosigner-a.test'],
+      now: () => t,
+      fetchImpl: () => new Promise(resolve => (reply = resolve)),
+    });
+    engine.createEnvelope({ id: 'env-reused', transactionXdr: 'AAAA old tx', expiresInMs: 10 });
+    const collecting = engine.requestSignatures('env-reused');
+
+    t = 2_000;
+    engine.purgeExpired();
+    engine.createEnvelope({ id: 'env-reused', transactionXdr: 'AAAA new tx' });
+    reply({ ok: true, json: async () => ({ signer: 'cosigner-a', signature: 'sig-old' }) });
+
+    const [result] = await collecting;
+    assert.equal(result.ok, false);
+    assert.match(result.error, /replaced/);
+    assert.equal(engine.getEnvelope('env-reused').collected, 0);
+    // The signer's slot is still free for the signature of the new transaction.
+    engine.addSignature('env-reused', { signer: 'cosigner-a', signature: 'sig-new' });
+    assert.equal(engine.getEnvelope('env-reused').collected, 1);
+  });
+
   test('partial signatures expire on deadline and never assemble (#412)', async () => {
     let t = 1_000;
     const engine = createMultiSignerEngine({ threshold: 2, now: () => t });

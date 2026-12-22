@@ -259,6 +259,10 @@ export function createMultiSignerEngine({
           if (!body?.signer || !body?.signature) {
             return { endpoint, ok: false, error: 'co-signer reply missing signer/signature' };
           }
+          // The id may have expired and been reused while this request was in flight.
+          if (lookupEnvelope(envelopeId) !== envelope) {
+            throw new Error(`multi-signer envelope "${envelopeId}" was replaced`);
+          }
           const updated = addSignature(envelopeId, {
             signer: body.signer,
             signature: body.signature,
