@@ -15,6 +15,8 @@ pinned.
 
 ### Security
 
+- A source inside `RATE_LIMIT_ALLOWLIST` now bypasses only the request buckets on `/settle`, not the daily sponsored-fee ceiling. The allowlist is a trusted-source exemption from request rate limits; the fee ceiling is a spend control, so an allowlisted caller is refused with `fee_ceiling_exceeded` once the 24-hour stroop budget is spent (the bypass is still audited as `rate_limit_bypass`).
+
 - The MCP worker wrapper is documented as a timeout/heap limit, not a security sandbox: registered
   handlers retain `process.env` and Node.js capabilities, so only trusted handler code should be used (#915).
 - `createJwtVerifier` and `createAuthMiddlewareWithJwt` now require non-empty `issuer` and `audience`
