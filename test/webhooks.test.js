@@ -1002,6 +1002,17 @@ describe('exponential backoff schedule', () => {
     }
   });
 
+  test('backoffMsForAttempt rejects an attempt below 1 (#926)', () => {
+    const unprintable = {
+      toString() {
+        throw new Error('not printable');
+      },
+    };
+    for (const attempt of [0, -1, 1.5, Symbol(), unprintable]) {
+      assert.throws(() => backoffMsForAttempt(attempt, MIN), RangeError);
+    }
+  });
+
   test('beyond six attempts keeps doubling', () => {
     const six = backoffMsForAttempt(6, MIN);
     const seven = backoffMsForAttempt(7, MIN);

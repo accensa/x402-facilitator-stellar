@@ -71,7 +71,8 @@ export function createIpPseudonymizationHook(ipPseudonymizer, audit) {
   return async (req, reply) => {
     const resolved = ipPseudonymizer(req.ip);
     const peer = req.socket?.remoteAddress ?? req.connection?.remoteAddress;
-    const pseudonym = resolved || ipPseudonymizer(peer);
+    // An empty req.ip is a broken address, not a missing one: do not let the peer stand in for it.
+    const pseudonym = req.ip === '' ? undefined : resolved || ipPseudonymizer(peer);
 
     if (pseudonym) {
       if (pseudonym !== req.ip) {
