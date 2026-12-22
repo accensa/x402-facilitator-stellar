@@ -212,6 +212,8 @@ function defaultClientFactory(urls) {
  * @param {number} [options.acquireTimeoutMs] - how long withLock() waits for
  *   a contended lock before giving up with LockAcquireTimeoutError
  * @param {number} [options.retryDelayMs] - delay between acquire attempts
+ * @param {number} [options.probeIntervalMs] - how often to probe Redis while
+ *   degraded; a successful probe restores the distributed path (default 5000ms)
  * @param {Function} [options.createClient] - client factory (injectable for tests);
  *   receives the node URL list, returns redis-like clients
  * @param {(msg: string) => void} [options.warn] - degradation warnings
@@ -222,6 +224,7 @@ export function createDistributedLock({
   ttlMs = 30_000,
   acquireTimeoutMs = 15_000,
   retryDelayMs = 200,
+  probeIntervalMs = 5_000,
   createClient = defaultClientFactory,
   warn = msg => console.warn(msg),
   log = () => {},
@@ -259,6 +262,52 @@ export function createDistributedLock({
 
   const memoryFallback = createMemoryLockManager({ acquireTimeoutMs });
   let degraded = false;
+  let probeTimer = null;
+  let probeInFlight = false;
+  let stopped = false;
+  const probeKey = `distributed-lock:probe:${crypto.randomUUID()}`;
+  const probeTtlMs = Math.min(ttlMs, 5_000);
+
+  function stopProbe() {
+    if (probeTimer) {
+      clearInterval(probeTimer);
+      probeTimer = null;
+    }
+  }
+
+  /**
+   * One recovery probe: try a real Redlock acquire/release against the
+   * configured nodes. Success means a quorum answers again, so clearing
+   * `degraded` is safe. Failure leaves the in-process fallback in place and
+   * waits for the next interval — never called on the request path.
+   */
+  async function probeRedis() {
+    if (probeInFlight || stopped || !degraded) return;
+    probeInFlight = true;
+    try {
+      const probeLock = await redlock.acquire([probeKey], probeTtlMs, ACQUIRE_ONCE);
+      await probeLock.release().catch(() => {});
+      if (stopped) return;
+      degraded = false;
+      stopProbe();
+      log(
+        'distributed-lock: Redis reachable again — restoring distributed locking; cross-replica serialization is guaranteed',
+      );
+    } catch {
+      // Still unreachable: keep using the in-process mutex and retry later.
+    } finally {
+      probeInFlight = false;
+    }
+  }
+
+  function startProbe() {
+    if (probeTimer || stopped) return;
+    probeTimer = setInterval(() => {
+      void probeRedis();
+    }, probeIntervalMs);
+    // Never hold the process open for the sake of a recovery probe.
+    probeTimer.unref?.();
+  }
 
   /**
    * Runs fn() while holding the named lock.
@@ -380,12 +429,15 @@ export function createDistributedLock({
             err.message +
             ') — degrading to in-process locking; cross-replica serialization is NOT guaranteed',
         );
+        startProbe();
         return memoryFallback.withLock(key, fn);
       }
     },
 
     /** Closes Redis connections; called on shutdown. */
     async quit() {
+      stopped = true;
+      stopProbe();
       await memoryFallback.quit().catch(() => {});
       await Promise.allSettled([...clients.map(c => c.quit()), redlock.quit?.()].filter(Boolean));
     },

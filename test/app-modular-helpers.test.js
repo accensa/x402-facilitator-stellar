@@ -438,7 +438,7 @@ describe('src/tracing.js helpers', () => {
       headers: {},
       routeOptions: { url: '/test' },
     };
-    const result = await withRequestSpan('test-span', req, async span => {
+    const result = await withRequestSpan('test-span', req, { statusCode: 200 }, async span => {
       assert.ok(span);
       return 42;
     });
