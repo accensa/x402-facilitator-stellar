@@ -61,7 +61,9 @@ const BACKOFF_MULTIPLIERS = [1, 5, 15, 60, 360, 1440];
  */
 export function backoffMsForAttempt(attempt, baseBackoffMs) {
   if (!Number.isInteger(attempt) || attempt < 1) {
-    throw new RangeError(`webhook attempt must be a positive integer, got ${String(attempt)}`);
+    throw new RangeError(
+      `webhook attempt must be a positive integer, got ${typeof attempt === 'number' ? attempt : typeof attempt}`,
+    );
   }
   const idx = attempt - 1;
   const lastIdx = BACKOFF_MULTIPLIERS.length - 1;
