@@ -155,6 +155,100 @@ describe('createDatabaseCredentialManager (#127)', () => {
   });
 });
 
+test('a 1-second lease is cached until expiry (no proactive refresh)', async () => {
+  const clock = 0;
+  let fetches = 0;
+  const mgr = createDatabaseCredentialManager({
+    fetchCredentials: async () => {
+      fetches++;
+      return { username: 'u', password: 'p', leaseDurationSec: 1 };
+    },
+    now: () => clock,
+  });
+
+  const first = await mgr.getCredentials();
+  const second = await mgr.getCredentials();
+  assert.strictEqual(second, first);
+  assert.equal(fetches, 1, 'immediate consecutive calls reuse cached credentials');
+});
+
+test('a 2-second lease is cached until expiry (no proactive refresh)', async () => {
+  const clock = 0;
+  let fetches = 0;
+  const mgr = createDatabaseCredentialManager({
+    fetchCredentials: async () => {
+      fetches++;
+      return { username: 'u', password: 'p', leaseDurationSec: 2 };
+    },
+    now: () => clock,
+  });
+
+  const first = await mgr.getCredentials();
+  const second = await mgr.getCredentials();
+  assert.strictEqual(second, first);
+  assert.equal(fetches, 1, 'immediate consecutive calls reuse cached credentials');
+});
+
+test('a short lease refreshes after expiry', async () => {
+  let clock = 0;
+  let fetches = 0;
+  const mgr = createDatabaseCredentialManager({
+    fetchCredentials: async () => {
+      fetches++;
+      return { username: `u${fetches}`, password: 'p', leaseDurationSec: 2 };
+    },
+    now: () => clock,
+  });
+
+  const first = await mgr.getCredentials();
+  assert.equal(fetches, 1);
+  clock += 2000;
+  const second = await mgr.getCredentials();
+  assert.equal(fetches, 2);
+  assert.notStrictEqual(second, first);
+});
+
+test('a 5-second lease still refreshes near expiry', async () => {
+  let clock = 0;
+  let generation = 0;
+  const mgr = createDatabaseCredentialManager({
+    fetchCredentials: async () => {
+      generation++;
+      return { username: `u${generation}`, password: 'p', leaseDurationSec: 5 };
+    },
+    now: () => clock,
+  });
+  await mgr.getCredentials();
+
+  // 4s in -> 1s remaining, inside the 2000ms window -> refresh.
+  clock += 4000;
+  const fresh = await mgr.getCredentials();
+  assert.equal(fresh.username, 'u2');
+});
+
+test('a 60-second lease keeps the normal 30% refresh window', async () => {
+  let clock = 0;
+  let generation = 0;
+  const mgr = createDatabaseCredentialManager({
+    fetchCredentials: async () => {
+      generation++;
+      return { username: `u${generation}`, password: 'p', leaseDurationSec: 60 };
+    },
+    now: () => clock,
+  });
+  const first = await mgr.getCredentials();
+
+  // 10s in: 50s remaining, outside the 18s window -> cached.
+  clock += 10_000;
+  const cached = await mgr.getCredentials();
+  assert.strictEqual(cached, first);
+
+  // 45s in: 15s remaining, inside the 18s window -> refresh.
+  clock = 45_000;
+  const fresh = await mgr.getCredentials();
+  assert.equal(fresh.username, 'u2');
+});
+
 describe('createVaultClient — AppRole + database creds (#127)', () => {
   test('readDatabaseCredentials parses the database secrets engine response', async () => {
     const vault = fakeNodeVault();
@@ -192,7 +286,90 @@ describe('createVaultClient — AppRole + database creds (#127)', () => {
     const creds = await client.readDatabaseCredentials({ mount: 'database', role: 'denied-role' });
     assert.equal(creds.username, 'v-user');
     const logins = vault.calls.filter(c => c.type === 'login');
+    const reads = vault.calls.filter(c => c.type === 'read');
     assert.equal(logins.length, 2, 'one login for the first attempt, one after the 403');
+    assert.equal(reads.length, 2, 'one read for the first attempt, one after the 403');
+  });
+
+  test('re-authenticates once when the read is denied with 401', async () => {
+    const vault = fakeNodeVault({
+      readResult: readCount => {
+        if (readCount === 1) {
+          throw Object.assign(new Error('unauthorized'), { response: { statusCode: 401 } });
+        }
+        return { data: {} };
+      },
+    });
+    const client = createVaultClient({
+      address: 'http://vault:8200',
+      roleId: 'role-1',
+      secretId: 'secret-1',
+      nodeVault: vault,
+      now: () => 0,
+    });
+
+    const creds = await client.readDatabaseCredentials({ mount: 'database', role: 'x' });
+    assert.equal(creds.username, 'v-user');
+    assert.equal(
+      vault.calls.filter(c => c.type === 'login').length,
+      2,
+      'one login for the first attempt, one after the 401',
+    );
+    assert.equal(
+      vault.calls.filter(c => c.type === 'read').length,
+      2,
+      'one read for the first attempt, one after the 401',
+    );
+  });
+
+  test('does not re-authenticate when the read fails with 404', async () => {
+    const vault = fakeNodeVault({
+      readResult: () => {
+        throw Object.assign(new Error('not found'), { response: { statusCode: 404 } });
+      },
+    });
+    const client = createVaultClient({
+      address: 'http://vault:8200',
+      roleId: 'r',
+      secretId: 's',
+      nodeVault: vault,
+    });
+
+    await assert.rejects(
+      () => client.readDatabaseCredentials({ mount: 'database', role: 'x' }),
+      /not found/,
+    );
+    assert.equal(vault.calls.filter(c => c.type === 'login').length, 1);
+    assert.equal(vault.calls.filter(c => c.type === 'read').length, 1);
+  });
+
+  test('propagates a second authentication failure after one retry', async () => {
+    const vault = fakeNodeVault({
+      readResult: () => {
+        throw Object.assign(new Error('unauthorized again'), { response: { statusCode: 401 } });
+      },
+    });
+    const client = createVaultClient({
+      address: 'http://vault:8200',
+      roleId: 'r',
+      secretId: 's',
+      nodeVault: vault,
+    });
+
+    await assert.rejects(
+      () => client.readDatabaseCredentials({ mount: 'database', role: 'x' }),
+      /unauthorized again/,
+    );
+    assert.equal(
+      vault.calls.filter(c => c.type === 'login').length,
+      2,
+      'one login for the first attempt, one after the 401',
+    );
+    assert.equal(
+      vault.calls.filter(c => c.type === 'read').length,
+      2,
+      'one read for the first attempt, one after the 401',
+    );
   });
 
   test('a non-auth failure is not retried', async () => {
@@ -212,6 +389,7 @@ describe('createVaultClient — AppRole + database creds (#127)', () => {
       /bad gateway/,
     );
     assert.equal(vault.calls.filter(c => c.type === 'login').length, 1);
+    assert.equal(vault.calls.filter(c => c.type === 'read').length, 1);
   });
 });
 

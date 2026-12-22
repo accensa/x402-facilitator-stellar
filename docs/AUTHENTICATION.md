@@ -122,6 +122,8 @@ CORS_ALLOWED_ORIGINS=https://resource-server.example.com,https://dashboard.examp
 
 When set, the list also narrows the public reads to exactly those origins instead of `*`.
 
+Each entry is a pattern anchored to the whole origin, and a matched origin is reflected with `Access-Control-Allow-Credentials: true`, so the pattern is the whole guard. An entry that matches every origin (`.*`, `https://.*`, `http://.*`) is refused at boot, naming the entry (#896): each compiled pattern is tried against origins on the reserved `.invalid` TLD that no deployment owns. Exact origins and merchant domain patterns such as `https://.*\.merchant\.example` are unaffected. The compiled patterns are logged once at boot (`[CORS] allowlist compiled: ...`).
+
 Notes:
 
 - `Authorization` is not a CORS-safelisted request header, so every browser call to `/verify` or `/settle` triggers a preflight (`OPTIONS`). The preflight is answered with `Authorization` and `Content-Type` in `Access-Control-Allow-Headers`; without a grant the browser blocks the actual request.

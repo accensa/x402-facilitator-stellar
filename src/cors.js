@@ -20,6 +20,21 @@ export const EXPOSED_HEADERS = [
 ].join(', ');
 
 /**
+ * Origins no real deployment owns, used to catch an allowlist entry that admits
+ * everything (#896). The `.invalid` TLD is reserved (RFC 2606) and can never be
+ * a real site. One origin per scheme and one with a port, because
+ * `http://.*` or `https://.*:8443` is just as much "every origin" for its scheme
+ * as `.*` is for all of them. Each is matched the way a request's Origin is
+ * (the full origin first, then each dot-aligned suffix of its host), so an entry
+ * the real matcher would accept for these is refused.
+ */
+const CANARY_ORIGINS = [
+  'https://canary.x402-cors-canary.invalid',
+  'http://canary.x402-cors-canary.invalid',
+  'https://canary.x402-cors-canary.invalid:8443',
+];
+
+/**
  * Compiles the configured allowlist into anchored origin patterns (#414).
  *
  * A `CORS_ALLOWED_ORIGINS` entry is a merchant domain *pattern*, not a
@@ -37,19 +52,37 @@ export const EXPOSED_HEADERS = [
  * entry that is not a valid regular expression throws now — at boot, naming
  * the entry — instead of misbehaving on the first cross-origin request.
  *
+ * An entry that matches every origin (`.*`, `https://.*`) is refused too (#896).
+ * Reflecting a matched origin together with
+ * `Access-Control-Allow-Credentials: true` makes the pattern the whole guard, so
+ * one loose entry would let any site read authenticated responses from a
+ * browser holding a merchant's credential. Each compiled pattern is tested
+ * against {@link CANARY_ORIGINS}; a match means the entry is not an allowlist.
+ *
  * @param {string[]} entries - configured origins / merchant domain patterns
  * @returns {RegExp[]} the compiled patterns, each anchored at both ends
- * @throws {Error} when an entry is not a valid regular expression
+ * @throws {Error} when an entry is not a valid regular expression, or matches
+ *   every origin
  */
 function compileOriginPatterns(entries) {
   return entries.map(entry => {
+    let pattern;
     try {
-      return new RegExp(`^(?:${entry})$`);
+      pattern = new RegExp(`^(?:${entry})$`);
     } catch (err) {
       throw new Error(
         `CORS_ALLOWED_ORIGINS entry "${entry}" is not a valid regular expression: ${err.message}`,
       );
     }
+    const admitted = CANARY_ORIGINS.find(canary => originMatches([pattern], canary));
+    if (admitted) {
+      throw new Error(
+        `CORS_ALLOWED_ORIGINS entry "${entry}" matches every origin (it admits ${admitted}, ` +
+          'which no deployment owns); refusing to start. List the origins or a merchant ' +
+          'domain pattern such as https://.*\\.merchant\\.example instead',
+      );
+    }
+    return pattern;
   });
 }
 
@@ -129,11 +162,19 @@ function appendVary(reply, token) {
  * @param {string[]} [corsConfig.allowedOrigins=[]] - merchant domain patterns,
  *   compiled once by compileOriginPatterns() and matched against each
  *   request's Origin, which is then reflected verbatim when it matches (#414)
+ * @param {(line: string) => void} [corsConfig.log] - receives one boot line naming
+ *   the compiled patterns (#896); defaults to `console.log`
  * @returns {(policy: 'public' | 'authenticated') => (req: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) => Promise<void>}
  */
 export function createCorsHook(corsConfig = {}) {
   const allowedOrigins = corsConfig.allowedOrigins ?? [];
   const patterns = compileOriginPatterns(allowedOrigins);
+  // What the process will actually match, once, at boot: an operator reading the
+  // log sees the compiled patterns, not only the string they meant to write.
+  if (patterns.length > 0) {
+    const log = corsConfig.log ?? console.log;
+    log(`[CORS] allowlist compiled: ${patterns.map(pattern => pattern.toString()).join(' ')}`);
+  }
   return function cors(policy) {
     return async (req, reply) => {
       reply.header('Access-Control-Expose-Headers', EXPOSED_HEADERS);
@@ -169,11 +210,11 @@ export function createCorsHook(corsConfig = {}) {
 /**
  * Request headers a browser must be allowed to send on an x402 payment call
  * (#414). `Authorization` carries the caller's credential, `Content-Type` every
- * JSON POST, and `X-402-Payment` the payment header a client retries with —
- * nothing else is needed by an x402 caller, so a preflight advertises exactly
+ * JSON POST, `X-402-Payment` the payment header a client retries with, and
+ * `Idempotency-Key` the settlement retry key — a preflight advertises exactly
  * this list and no wider surface.
  */
-const ALLOWED_REQUEST_HEADERS = 'Authorization, Content-Type, X-402-Payment';
+const ALLOWED_REQUEST_HEADERS = 'Authorization, Content-Type, X-402-Payment, Idempotency-Key';
 
 /**
  * Default max-age seconds for preflight responses, per route class (#678).
@@ -230,7 +271,8 @@ export function resolvePreflightMaxAge(corsConfig = {}, policy) {
  *   (#221), or the `GET /admin/dlq` routes, which had been advertising POST.
  */
 export function createPreflightHandler(corsConfig = {}) {
-  const cors = createCorsHook(corsConfig);
+  // Same allowlist as the route hook, which already logged it at boot.
+  const cors = createCorsHook({ ...corsConfig, log: () => {} });
   return function preflight(policy, methods) {
     const allowMethods = methods ?? (policy === 'public' ? 'GET, OPTIONS' : 'POST, OPTIONS');
     const maxAge = resolvePreflightMaxAge(corsConfig, policy);

@@ -15,6 +15,10 @@ pinned.
 
 ### Security
 
+- A source inside `RATE_LIMIT_ALLOWLIST` now bypasses only the request buckets on `/settle`, not the daily sponsored-fee ceiling. The allowlist is a trusted-source exemption from request rate limits; the fee ceiling is a spend control, so an allowlisted caller is refused with `fee_ceiling_exceeded` once the 24-hour stroop budget is spent (the bypass is still audited as `rate_limit_bypass`).
+
+- The MCP worker wrapper is documented as a timeout/heap limit, not a security sandbox: registered
+  handlers retain `process.env` and Node.js capabilities, so only trusted handler code should be used (#915).
 - `createJwtVerifier` and `createAuthMiddlewareWithJwt` now require non-empty `issuer` and `audience`
   claims and refuse to start a JWT verifier without them, preventing tokens minted for another issuer
   or audience at the same JWKS from authenticating against payment routes (#914).
@@ -29,9 +33,67 @@ pinned.
 - `deliverWebhook` now returns `errorCode` on a failed delivery, so a caller can tell a transport failure from a 5xx: the last attempt's error code (`ECONNREFUSED`, `UND_ERR_SOCKET`, read from the error or its `cause`), the sentinel `transport_error` (exported as `TRANSPORT_ERROR_CODE`) when the thrown error has no code, and `null` when the last attempt was answered with a 5xx, which `status` still reports. `delivered`, `status` and the retry count are unchanged. The `publish` error and the Kafka dead-letter record name the code after `transport error` when there is one, for example `(last status transport error (ECONNREFUSED))` (#937).
 - The CRDT rate-limit store merges a remote count into a live local window when the two `reset_at` values are within `resetSkewToleranceSec` (default 2 seconds) instead of only on an exact match, so two regions whose clocks differ by a second no longer ignore each other's counts. A window further apart is still never merged, and the shortest limiter window (60 seconds) is far outside the tolerance. The new constructor option rejects anything but a non-negative integer, and `0` restores exact matching (#936).
 - `requestSignatures` in the multi-signer engine collects co-signer replies with `Promise.allSettled` instead of `Promise.all`, so an endpoint that throws past its own `try`/`catch` becomes that endpoint's `{ ok: false, error }` result instead of rejecting the whole call and discarding the other endpoints' results. A fetch that rejects with a non-`Error` value (`undefined`, `null`, a string) is now reported with a message instead of rejecting the call. The per-endpoint result shape and the threshold logic are unchanged (#935).
+
+- `GET /readyz` now reports `rpc_reachable.ok: false` with the configuration message `network <id> has no RPC URL configured` for a configured network without an RPC URL, instead of passing `undefined` to `fetch` and surfacing a raw `TypeError`. No RPC call is made for that network; the testnet package default is unchanged.
+
+- `UnauthorizedError` now accepts an explicit failure code (`missing_auth_header`, `malformed_auth_header`, or `invalid_api_key`, the default) instead of always hardcoding `invalid_api_key`. Existing `(message, context, cause)` call sites still work, so callers constructing the public error class can carry the same reason the HTTP layer reports.
+
+- Process error handlers (`createProcessErrorHandlers`) now return a thenable from an
+  async injected `exit`, so an async exit can be awaited instead of having its promise
+  dropped, while synchronous exits and the single-event guard behave as before (#921).
+
+- Broadcast detection in `src/rpc-retry.js` now parses the JSON body and requires the top-level `method` to be exactly `sendTransaction`. A non-broadcast method whose params contain the word, or malformed JSON, is no longer treated as a broadcast and no longer bypasses the circuit breaker or marks the request as submitted. Batch arrays have no top-level `method` and are not classified as broadcasts (#922).
+
+- The Vault client now treats HTTP 401 as well as 403 as an expired or denied AppRole token, so a credential read that receives 401 re-authenticates once and retries. Other statuses, including 404 and 5xx, still propagate without an extra login (#920).
+
+- A verified JWT's subject (`sub`, or `azp` when `sub` is absent) is no longer uppercased before it becomes `req.keyId` (#912). Two subjects differing only in case now have separate rate-limit buckets, usage reports and audit actors, and a subject retains the spelling a downstream system knows. API-key ids are still uppercased as issued.
+
+- An empty `req.ip` is now rejected with `client_address_unresolved` instead of being attributed to the socket peer (#943).
+- A retired signer generation is kept for the whole grace window, boundary included (#944).
+- A readiness probe that was in flight during `invalidate()` no longer re-caches its snapshot (#945).
+
+- A JWT that lacks a required scope is now signalled with a typed `MissingScopeError`, and the auth hook branches on the class instead of on the start of the error message. An unrelated error whose message began with `missing_required_scope` was reported as `insufficient_scope`; it is now `invalid_token`. The response for a missing scope is unchanged (#911).
+
+- `backoffMsForAttempt` now throws a `RangeError` for attempt 0 or any other non-positive-integer attempt instead of returning `NaN` (#926).
+- The CRDT rate-limit store now rejects a zero, negative or non-finite increment amount with a `RangeError` (#925).
+- Multi-signer `addSignature` now refuses a second, different signature from the same signer instead of silently replacing the first; repeating the same signature is still accepted. A late co-signer reply for an expired envelope is no longer recorded on a new envelope that reuses its id (#924).
+- `X-Forwarded-For` entries that are not IP addresses, and everything left of them, are now ignored, so junk can no longer become `req.ip` or a rate-limit key (#923).
+
+- `redact()` now trims key names before the sensitive-name check, so a headers object
+  carrying `'authorization '` (trailing whitespace) is redacted instead of logged verbatim (#951).
+- Invalid `LOG_LEVEL` values are now surfaced via `parseLogLevelReport()` and a startup warning
+  while the `info` fallback remains unchanged. The warning redacts secret-shaped values, and an
+  inherited property name such as `constructor` or `__proto__` is treated as invalid (#952).
+- The signer gauge (`x402_signer_active`) now decrements when `KeyManager._purgeRetired` removes
+  a retired generation, so it tracks the live signer count instead of growing forever (#953).
+- Discovery registration bodies are validated with `validateDiscoveryBody`, so a valid body
+  without `paymentRequirements` is accepted while a missing `paymentPayload` still fails. A
+  payload-only body's `paymentPayload.network` is checked against the served networks and stored
+  on the catalog resource (#954).
+
+- Readiness now checks all networks, RPC health, and signer accounts concurrently;
+  the existing per-RPC timeout bounds the network-check phase regardless of the
+  configured network and signer counts (#886).
+- Readiness now compares signer balances and funding floors as `BigInt`, and
+  reports `balance_stroops` as an exact decimal string instead of a potentially
+  rounded number (#887).
+- CORS preflights now allow `Idempotency-Key`, so browser clients can use the
+  documented `/settle` retry key without the preflight blocking the request (#888).
+
+- Unmatched request spans now use the fixed `'<unmatched>'` value for
+  `http.route`, instead of indexing one span dimension per requested path
+  (#918).
+- Server request spans now record `http.status_code` when the response finishes
+  and mark 5xx responses as errors; 4xx responses remain non-error spans (#917).
+- Gauge decrements can now go negative, making an unmatched decrement visible;
+  each gauge logs its first underflow once (#916).
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
   resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
+- The in-process rate-limit store (`MemoryStore`) no longer evicts a bucket whose window is still open (#894). Past its 10,000-bucket target it sorted every bucket by `resetAt` and deleted the earliest whether or not its window had closed, so a caller's live counter, including the 24-hour fee bucket that is the daily spend ceiling, restarted at zero once enough other live buckets existed (the bucket just incremented could be among them). It now drops only buckets whose window has closed, and when every bucket is live the map grows past the target and logs one warning per overflow (no bucket id in it) instead of failing the increment, which the limiter would treat as "count not recorded".
+- `assertHttpUrl` (MCP resource URLs and the `generate_payment_uri` prompt) now refuses loopback, link-local, private, carrier-grade-NAT, multicast, reserved and metadata addresses, including IPv4-mapped IPv6 forms and the alternate IPv4 spellings (`2130706433`, `0x7f.1`), plus `localhost`, `.local`/`.internal`/`.localdomain`/`.home.arpa` names and single-label names (#895). Before, only the scheme and the presence of a host were checked, so `http://127.0.0.1:8080/`, `http://169.254.169.254/` and `http://10.0.0.5/` all passed. New `assertResolvesToPublicAddress` resolves a host and refuses it when any answer is blocked, for code that fetches the URL. A catalog entry for a seller on a private or `localhost` address can no longer be looked up by URL through the MCP server.
+- A `CORS_ALLOWED_ORIGINS` entry that matches every origin (`.*`, `https://.*`, `http://.*`) is now refused at boot, naming the entry, instead of being reflected with `Access-Control-Allow-Credentials: true` for any site (#896). Each compiled pattern is tested against origins on the reserved `.invalid` TLD that no deployment owns, so the check is on what an entry matches, not how it is spelled. The compiled patterns are logged once at boot. Exact origins and merchant domain patterns keep working, and the credentials header still follows a specific match.
+- `GET /readyz` no longer reports the whole instance not ready because one network is down (#897). `ok` is now true when at least one configured network can settle and the database, Redis and rate-limit backend are up, so a testnet RPC outage does not take an instance's pubnet capacity out of service. A network that is not ready stays reported as `networks.<network>.ready: false` and is now also named in a new `degraded_networks` array (empty when none), which is what to alert on for a single network's reachability or funding. The status strings are unchanged; the response is `503` once no network is ready.
 - `/metrics` (both the app route and the dedicated listener) now renders metric families sorted by name, so two scrapes of the same process diff cleanly when a metric is registered lazily. Every series is still present and each family keeps its own sample order; only the order of families changes (#949).
 - A `sendTransaction` that never left the process is no longer reported as submitted. The request's `submitted` flag was set as soon as the body was recognised, so a refused connection, a DNS failure or a connect timeout still turned a timed-out settle into `submitted_outcome_unknown`. The flag is now set just before each dial and undone only for failures that prove nothing was written; a reset or socket error keeps it, and the retry count and the breaker bypass are unchanged (#933).
 - `createDatabaseCredentialManager` returns `isStopped()` so a caller can tell a stopped manager from one that failed: after `stop()`, `getCredentials()` still returns what is cached (`null` if nothing was fetched) and never reaches Vault, and `isStopped()` says why (#932).

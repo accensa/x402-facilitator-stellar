@@ -27,6 +27,10 @@
  * agent gets a readable message instead of a transport failure.
  */
 
+import net from 'node:net';
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { ipMatchesCidr } from '../trust-proxy.js';
+
 /** Longest free-text field accepted from an agent before it is rejected. */
 export const MAX_TEXT_LENGTH = 512;
 /** Longest untrusted catalog excerpt embedded in a prompt. */
@@ -177,11 +181,87 @@ export function assertNetwork(value, { field = 'network' } = {}) {
 }
 
 /**
+ * Address ranges a resource URL may never point at (#895). A URL an agent
+ * supplies can end up in a fetch, and these are the destinations that turn that
+ * fetch into a way of reaching the host's own network.
+ *
+ * IPv4-mapped IPv6 forms (`::ffff:127.0.0.1`) are covered by the IPv4 ranges:
+ * `ipMatchesCidr` maps them before comparing.
+ */
+export const BLOCKED_ADDRESS_RANGES = Object.freeze([
+  // IPv4
+  '0.0.0.0/8', //          "this network", incl. 0.0.0.0
+  '10.0.0.0/8', //         private
+  '100.64.0.0/10', //      carrier-grade NAT, shared address space
+  '127.0.0.0/8', //        loopback
+  '169.254.0.0/16', //     link-local, incl. the cloud metadata service 169.254.169.254
+  '172.16.0.0/12', //      private
+  '192.0.0.0/24', //       IETF protocol assignments
+  '192.168.0.0/16', //     private
+  '198.18.0.0/15', //      benchmarking
+  '224.0.0.0/4', //        multicast
+  '240.0.0.0/4', //        reserved, incl. 255.255.255.255
+  // IPv6
+  '::/96', //              unspecified, loopback (::1) and IPv4-compatible forms
+  'fc00::/7', //           unique local
+  'fe80::/10', //          link-local
+  'fec0::/10', //          site-local (deprecated, still routed in places)
+  'ff00::/8', //           multicast
+]);
+
+/** Host names that mean "this machine" or "inside the network" without being an IP. */
+const INTERNAL_NAME_SUFFIXES = ['.localhost', '.local', '.internal', '.localdomain', '.home.arpa'];
+
+/** The host as `net` reads it: no IPv6 brackets, no trailing root dot, lower case. */
+function bareHost(hostname) {
+  return hostname
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '')
+    .toLowerCase();
+}
+
+/**
+ * True when `address` is an IP literal inside {@link BLOCKED_ADDRESS_RANGES}.
+ *
+ * @param {string} address
+ * @returns {boolean}
+ */
+export function isBlockedAddress(address) {
+  return net.isIP(address) !== 0 && BLOCKED_ADDRESS_RANGES.some(r => ipMatchesCidr(address, r));
+}
+
+/**
+ * True when a URL's host is one a resource URL may not name: a blocked IP
+ * literal, `localhost`, a reserved internal suffix (`.local`, `.internal`, ...)
+ * or a single-label name such as `metadata`, which only resolves inside a
+ * private network. WHATWG URL parsing has already turned `2130706433`,
+ * `0x7f.1` and `127.1` into the dotted form by the time this sees them.
+ *
+ * @param {string} hostname - `URL#hostname`
+ * @returns {boolean}
+ */
+function isInternalHost(hostname) {
+  const host = bareHost(hostname);
+  if (net.isIP(host) !== 0) return isBlockedAddress(host);
+  return (
+    host === 'localhost' ||
+    !host.includes('.') ||
+    INTERNAL_NAME_SUFFIXES.some(suffix => host.endsWith(suffix))
+  );
+}
+
+/**
  * Validates a resource URL and returns it as a `URL`.
  *
- * Only http and https are accepted. The scheme check is the SSRF boundary: a
- * `file://`, `gopher://` or `data:` URL reaching a fetch call is the bug, and
- * checking it here means no caller can forget.
+ * Only http and https are accepted, and the host must be one a public caller
+ * could legitimately name. The scheme check alone only keeps out `file:` and
+ * `data:`; it does not stop `http://127.0.0.1:8080/admin`,
+ * `http://169.254.169.254/latest/meta-data/` or `http://10.0.0.5/`, any of which
+ * would let a fetch reach the host network, the cloud metadata service or
+ * another pod. Those are refused here (see {@link BLOCKED_ADDRESS_RANGES}), so
+ * no caller can forget. A host *name* can still resolve to such an address:
+ * a caller that fetches must pass the URL through
+ * {@link assertResolvesToPublicAddress} first.
  *
  * @param {unknown} value
  * @param {object} [options]
@@ -206,7 +286,56 @@ export function assertHttpUrl(value, { field = 'url', protocols = ['http:', 'htt
   if (!url.hostname) {
     throw new McpInputError(`'${field}' must include a host`, { field });
   }
+  if (isInternalHost(url.hostname)) throw blockedHost(field);
   return url;
+}
+
+/**
+ * Resolves a validated URL's host and refuses it when any answer is a blocked
+ * address (#895). Call it immediately before fetching: a name such as
+ * `rebind.attacker.example` passes {@link assertHttpUrl} and can still point at
+ * `169.254.169.254`. Every address is checked, because a resolver may return
+ * several and a client may pick any.
+ *
+ * This narrows the window; it does not close it. A fetch that resolves the name
+ * again can be answered differently, so a fetcher should connect to an address
+ * this check saw rather than look the name up a second time.
+ *
+ * @param {URL} url - from {@link assertHttpUrl}
+ * @param {object} [options]
+ * @param {string} [options.field='url']
+ * @param {Function} [options.lookup] - `dns.promises.lookup`-shaped, for tests
+ * @returns {Promise<string[]>} the addresses the host resolved to, all public
+ * @throws {McpInputError}
+ */
+export async function assertResolvesToPublicAddress(
+  url,
+  { field = 'url', lookup = dnsLookup } = {},
+) {
+  const host = bareHost(url.hostname);
+  if (net.isIP(host) !== 0) {
+    if (isBlockedAddress(host)) throw blockedHost(field);
+    return [host];
+  }
+  let answers;
+  try {
+    answers = await lookup(host, { all: true });
+  } catch {
+    throw new McpInputError(`'${field}' host did not resolve`, { field });
+  }
+  const addresses = answers.map(answer => answer.address);
+  if (addresses.length === 0) {
+    throw new McpInputError(`'${field}' host did not resolve`, { field });
+  }
+  if (addresses.some(isBlockedAddress)) throw blockedHost(field);
+  return addresses;
+}
+
+function blockedHost(field) {
+  return new McpInputError(
+    `'${field}' must not point at a loopback, link-local, private or metadata address`,
+    { field },
+  );
 }
 
 /**

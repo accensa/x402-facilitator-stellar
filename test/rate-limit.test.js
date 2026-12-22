@@ -42,12 +42,16 @@ const DEFAULT_FEE_RESERVATION = 50000;
  * @param {object} [options.global] - overrides merged over DEFAULT_LIMITS
  * @param {object} [options.keys] - per-key limit overrides, keyed by uppercase id
  * @param {object} [options.perNetwork] - per-network config (maxTransactionFeeStroops)
+ * @param {string[]} [options.allowlist] - trusted CIDRs that bypass request buckets
  * @param {object} [options.store] - bucket store; defaults to a fresh MemoryStore
  * @returns {RateLimiter}
  */
-function newLimiter(t, { global = {}, keys = {}, perNetwork, store = new MemoryStore() } = {}) {
+function newLimiter(
+  t,
+  { global = {}, keys = {}, perNetwork, allowlist, store = new MemoryStore() } = {},
+) {
   const limiter = new RateLimiter(
-    { global: { ...DEFAULT_LIMITS, ...global }, keys, perNetwork },
+    { global: { ...DEFAULT_LIMITS, ...global }, keys, perNetwork, allowlist },
     store,
   );
   t.after(() => limiter.close());
@@ -156,6 +160,36 @@ test('rate limiter halts on fee ceiling', async t => {
   await admit(limiter, 'Settle', req, 200);
 
   await assertRefused(limiter, 'Settle', req, 'fee_ceiling_exceeded');
+});
+
+test('an allowlisted caller bypasses the settle request buckets', async t => {
+  const limiter = newLimiter(t, {
+    global: { settleRpm: 0, settleRph: 0, settleRpd: 0, feeSpd: 10 * DEFAULT_FEE_RESERVATION },
+    allowlist: ['10.0.0.0/8'],
+  });
+
+  const allowed = await limiter.checkSettle({ ip: '10.1.2.3' });
+  assert.equal(allowed.allowed, true);
+  assert.equal(allowed.bypassed, true);
+});
+
+test('an allowlisted caller still hits the daily fee ceiling (#873)', async t => {
+  const limiter = newLimiter(t, {
+    global: { settleRpm: 0, settleRph: 0, settleRpd: 0, feeSpd: 2 * DEFAULT_FEE_RESERVATION },
+    allowlist: ['10.0.0.0/8'],
+  });
+  const req = { ip: '10.1.2.3' };
+
+  // Request buckets are exempt, so the check passes while the fee budget is open.
+  assert.equal((await limiter.checkSettle(req)).allowed, true);
+
+  // Spend the whole daily budget, then the next reservation must be refused
+  // even though this address is still inside RATE_LIMIT_ALLOWLIST.
+  await limiter.recordSettle(req, 2 * DEFAULT_FEE_RESERVATION);
+  const refused = await limiter.checkSettle(req);
+  assert.equal(refused.allowed, false);
+  assert.equal(refused.reason, 'fee_ceiling_exceeded');
+  assert.equal(refused.bypassed, undefined);
 });
 
 test('rate limiter falls back to IP in open mode', async t => {

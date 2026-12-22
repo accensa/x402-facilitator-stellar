@@ -70,8 +70,14 @@ function deliveryErrorCode(err) {
  * @param {number} attempt - the attempt that just failed (1-based)
  * @param {number} baseBackoffMs - base unit (one minute by default)
  * @returns {number} milliseconds to sleep
+ * @throws {RangeError} when attempt is not a positive integer
  */
 export function backoffMsForAttempt(attempt, baseBackoffMs) {
+  if (!Number.isInteger(attempt) || attempt < 1) {
+    throw new RangeError(
+      `webhook attempt must be a positive integer, got ${typeof attempt === 'number' ? attempt : typeof attempt}`,
+    );
+  }
   const idx = attempt - 1;
   const lastIdx = BACKOFF_MULTIPLIERS.length - 1;
   const multiplier =

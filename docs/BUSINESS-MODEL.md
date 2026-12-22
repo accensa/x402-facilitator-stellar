@@ -32,7 +32,7 @@ Sponsored fees cost the operator real XLM per settlement. Three mechanisms make 
 
 1. **Per-transaction cap.** `MAX_TX_FEE_STROOPS` (default 50,000 = 0.005 XLM) bounds what one settlement may cost the operator; the scheme refuses a transaction whose simulated fee exceeds it.
 2. **Per-caller daily fee ceiling.** `fee_spd` (default 5,000,000 stroops = 0.5 XLM/day) bounds the operator's worst-case sponsored spend per caller per day. This is the number that actually matters on pubnet: it caps loss even if a caller settles at the per-transaction maximum every time, and it survives restarts when the rate-limit store is shared (Postgres/Redis — `docs/OPERATIONS.md` "Rate Limit Store").
-3. **Solvency monitoring.** `GET /readyz` fails readiness (503) when any signer account is below `READINESS_FUNDING_FLOOR_STROOPS` — the operator is told before the pool runs dry, not after. An optional fee-bump account can concentrate fee payment in one funded account (`docs/OPERATIONS.md` "Multi-Signer Pool Management").
+3. **Solvency monitoring.** `GET /readyz` marks a network not ready (`networks.<network>.ready: false`, listed in `degraded_networks`) when any of its signer accounts is below `READINESS_FUNDING_FLOOR_STROOPS`, and answers 503 once no network is ready — the operator is told before the pool runs dry, not after. An optional fee-bump account can concentrate fee payment in one funded account (`docs/OPERATIONS.md` "Multi-Signer Pool Management").
 
 At volume the operator funds sponsorship from the revenue side of whatever mainnet pricing they configure (commission, subscription, subsidy). The metering below is what makes that revenue measurable; the rate limits above are what make the cost of the worst case a fixed, knowable number.
 

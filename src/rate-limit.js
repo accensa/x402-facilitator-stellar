@@ -301,14 +301,17 @@ export class RateLimiter {
     const ownerId = req.keyId || req.ip;
     const limits = this._getKeyConfig(req.keyId);
     const bypass = this._bypass(req, 'settle', limits.settleRpm);
-    if (bypass) return bypass;
 
-    // Check all three limits for settle
-    const checks = [
-      await this._check(ownerId, 'settle', 60, limits.settleRpm),
-      await this._check(ownerId, 'settle', 3600, limits.settleRph),
-      await this._check(ownerId, 'settle', 86400, limits.settleRpd),
-    ];
+    // A trusted-CIDR bypass exempts the request buckets only. The daily fee
+    // ceiling is a spend control, not a request limit, so it still runs for
+    // an allowlisted caller below (#873).
+    const checks = bypass
+      ? []
+      : [
+          await this._check(ownerId, 'settle', 60, limits.settleRpm),
+          await this._check(ownerId, 'settle', 3600, limits.settleRph),
+          await this._check(ownerId, 'settle', 86400, limits.settleRpd),
+        ];
 
     for (const c of checks) {
       if (!c.allowed) return { ...c, reason: c.reason || 'rate_limit_exceeded' };
@@ -321,6 +324,8 @@ export class RateLimiter {
     if (!feeCheck.allowed) {
       return { ...feeCheck, reason: feeCheck.reason || 'fee_ceiling_exceeded' };
     }
+
+    if (bypass) return bypass;
 
     // Return the tightest limit for headers
     return checks.reduce((tightest, current) =>

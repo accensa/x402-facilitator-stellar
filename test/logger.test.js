@@ -10,7 +10,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequestLog, parseLogLevel } from '../src/log.js';
+import { createRequestLog, parseLogLevel, parseLogLevelReport } from '../src/log.js';
 import { redact } from '../src/logger.js';
 
 test('parseLogLevel falls back to info on garbage', () => {
@@ -19,6 +19,48 @@ test('parseLogLevel falls back to info on garbage', () => {
   assert.equal(parseLogLevel('nonsense'), 'info');
   assert.equal(parseLogLevel('WARN'), 'warn');
   assert.equal(parseLogLevel('  error  '), 'error');
+});
+
+test('parseLogLevelReport surfaces invalid values and keeps the info fallback (#952)', () => {
+  assert.deepEqual(parseLogLevelReport(undefined), {
+    level: 'info',
+    invalid: false,
+    raw: undefined,
+  });
+  assert.deepEqual(parseLogLevelReport('WARN'), { level: 'warn', invalid: false, raw: 'WARN' });
+  assert.deepEqual(parseLogLevelReport('  error  '), {
+    level: 'error',
+    invalid: false,
+    raw: '  error  ',
+  });
+
+  for (const bad of ['', '   ', 'nonsense', 'constructor', '__proto__']) {
+    const result = parseLogLevelReport(bad);
+    assert.equal(result.level, 'info');
+    assert.equal(result.invalid, true);
+    assert.equal(result.raw, bad);
+  }
+});
+
+test('createRequestLog warns about an invalid LOG_LEVEL and still uses info (#952)', t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const lines = [];
+  const logger = createRequestLog({ level: 'typo', sink: msg => lines.push(msg) });
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /invalid LOG_LEVEL/);
+
+  const span = logger.begin({ headers: {}, routeOptions: { url: '/verify' } });
+  logger.finish(span, { outcome: 'ok', reason: 'none' });
+  assert.equal(lines.length, 1, 'info lines are still emitted with the fallback level');
+});
+
+test('createRequestLog redacts secrets in an invalid LOG_LEVEL warning (#952)', t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  createRequestLog({ level: 'Bearer super-secret-token', sink: () => {} });
+  assert.equal(warn.mock.callCount(), 1);
+  const message = warn.mock.calls[0].arguments[0];
+  assert.equal(message.includes('super-secret-token'), false);
+  assert.match(message, /\[REDACTED\]/);
 });
 
 test('redact masks authorization, cookies and *_secret at any depth', () => {
@@ -31,6 +73,19 @@ test('redact masks authorization, cookies and *_secret at any depth', () => {
   assert.equal(out['x-request-id'], 'abc');
   assert.equal(out.nested.api_secret, '***');
   assert.equal(out.nested.keep, 'me');
+});
+
+test('redact trims key names before the sensitive-name check (#951)', () => {
+  const out = redact({
+    'authorization ': 'Bearer s3cret-key',
+    ' api_secret ': 'Sabc',
+    'cookie\t': 'session=abc',
+    'x-request-id ': 'abc',
+  });
+  assert.equal(out['authorization '], '***');
+  assert.equal(out[' api_secret '], '***');
+  assert.equal(out['cookie\t'], '***');
+  assert.equal(out['x-request-id '], 'abc');
 });
 
 test('begin honours an inbound X-Request-Id, else mints a UUID', () => {

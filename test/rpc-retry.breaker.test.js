@@ -289,6 +289,71 @@ describe('sendTransaction is never aborted by the breaker', () => {
     assert.equal(stub.calls, 2, 'sendTransaction must not be fast-failed while open');
   });
 
+  test('a different method with sendTransaction in params is fast-failed while open', async () => {
+    const stub = failingFetch('ECONNRESET');
+    globalThis.fetch = stub;
+    installRpcRetry({
+      attempts: 1,
+      baseDelayMs: 1,
+      threshold: 1,
+      cooldownMs: 60_000,
+      forceIpv4: false,
+    });
+
+    await assert.rejects(() =>
+      globalThis.fetch('http://rpc.invalid', {
+        method: 'POST',
+        body: JSON.stringify({ method: 'getHealth' }),
+      }),
+    );
+    assert.equal(stub.calls, 1);
+
+    await assert.rejects(
+      () =>
+        globalThis.fetch('http://rpc.invalid', {
+          method: 'POST',
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'getHealth',
+            params: { label: 'sendTransaction' },
+          }),
+        }),
+      RpcBreakerOpenError,
+    );
+    assert.equal(stub.calls, 1, 'params text must not bypass the open breaker');
+  });
+
+  test('malformed JSON containing sendTransaction is fast-failed while open', async () => {
+    const stub = failingFetch('ECONNRESET');
+    globalThis.fetch = stub;
+    installRpcRetry({
+      attempts: 1,
+      baseDelayMs: 1,
+      threshold: 1,
+      cooldownMs: 60_000,
+      forceIpv4: false,
+    });
+
+    await assert.rejects(() =>
+      globalThis.fetch('http://rpc.invalid', {
+        method: 'POST',
+        body: JSON.stringify({ method: 'getHealth' }),
+      }),
+    );
+    assert.equal(stub.calls, 1);
+
+    await assert.rejects(
+      () =>
+        globalThis.fetch('http://rpc.invalid', {
+          method: 'POST',
+          body: '{"method":"sendTransaction"',
+        }),
+      RpcBreakerOpenError,
+    );
+    assert.equal(stub.calls, 1, 'malformed JSON must not bypass the open breaker');
+  });
+
   test('a sendTransaction mid-retry-loop rides out a trip caused by other hosts', async () => {
     // Host A fails repeatedly, tripping ITS breaker; meanwhile host B's
     // sendTransaction keeps retrying — its own loop is not re-gated.
