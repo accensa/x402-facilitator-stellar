@@ -15,6 +15,8 @@ pinned.
 
 ### Security
 
+- The MCP worker wrapper is documented as a timeout/heap limit, not a security sandbox: registered
+  handlers retain `process.env` and Node.js capabilities, so only trusted handler code should be used (#915).
 - `createJwtVerifier` and `createAuthMiddlewareWithJwt` now require non-empty `issuer` and `audience`
   claims and refuse to start a JWT verifier without them, preventing tokens minted for another issuer
   or audience at the same JWKS from authenticating against payment routes (#914).
@@ -25,6 +27,13 @@ pinned.
 
 ### Fixed
 
+- Unmatched request spans now use the fixed `'<unmatched>'` value for
+  `http.route`, instead of indexing one span dimension per requested path
+  (#918).
+- Server request spans now record `http.status_code` when the response finishes
+  and mark 5xx responses as errors; 4xx responses remain non-error spans (#917).
+- Gauge decrements can now go negative, making an unmatched decrement visible;
+  each gauge logs its first underflow once (#916).
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
   resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).

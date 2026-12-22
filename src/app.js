@@ -695,7 +695,7 @@ export async function createApp(
       attachValidation: true,
     },
     async (req, reply) => {
-      return withRequestSpan(`HTTP ${req.method} /verify`, req, async () => {
+      return withRequestSpan(`HTTP ${req.method} /verify`, req, reply, async () => {
         const check = await rateLimiter.checkVerify(req);
         if (!check.allowed) return rejectRateLimited(req, reply, '/verify', check, audit);
 
@@ -823,7 +823,7 @@ export async function createApp(
       attachValidation: true,
     },
     async (req, reply) => {
-      return withRequestSpan(`HTTP ${req.method} /settle`, req, async () => {
+      return withRequestSpan(`HTTP ${req.method} /settle`, req, reply, async () => {
         const body = readPaymentBody(req, reply, config, 'settle');
         if (!body) return reply;
         const network = body.paymentRequirements.network;
