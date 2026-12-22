@@ -149,7 +149,7 @@ export async function withRequestSpan(name, req, fn) {
     {
       attributes: {
         'http.method': req.method,
-        'http.route': req.routeOptions?.url ?? req.url?.split('?')[0],
+        'http.route': req.routeOptions?.url ?? '<unmatched>',
         'tenant.id': req.keyId ?? 'open',
       },
     },

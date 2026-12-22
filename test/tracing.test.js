@@ -106,6 +106,26 @@ test('starts a single idempotent SDK, emits and exports spans', async () => {
     assert.equal(span.attributes['tenant.id'], 'open', 'open mode stays open');
   });
 
+  await withRequestSpan(
+    'HTTP GET /missing',
+    { method: 'GET', headers: {}, url: '/missing/unique-path?query=value' },
+    async span => {
+      assert.equal(span.attributes['http.route'], '<unmatched>');
+    },
+  );
+  await withRequestSpan(
+    'HTTP GET /users/:id',
+    {
+      method: 'GET',
+      headers: {},
+      url: '/users/42',
+      routeOptions: { url: '/users/:id' },
+    },
+    async span => {
+      assert.equal(span.attributes['http.route'], '/users/:id');
+    },
+  );
+
   await first.shutdown();
   assert.equal(received, 1, 'shutdown should have flushed the span to OTLP');
 
