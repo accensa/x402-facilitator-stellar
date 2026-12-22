@@ -122,6 +122,7 @@ class Gauge {
     this.help = help;
     this.labelNames = labelNames;
     this.series = new Map();
+    this.underflowWarned = false;
   }
 
   set(labels = {}, value) {
@@ -138,7 +139,12 @@ class Gauge {
   dec(labels = {}, value = 1) {
     const key = labelKey(labels);
     const current = this.series.get(key)?.value ?? 0;
-    this.set(labels, Math.max(0, current - value));
+    const next = current - value;
+    if (next < 0 && !this.underflowWarned) {
+      console.warn(`[metrics] Gauge "${this.name}" decremented below zero`);
+      this.underflowWarned = true;
+    }
+    this.set(labels, next);
   }
 
   render() {
