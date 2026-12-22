@@ -120,6 +120,10 @@ test('signer active gauge decrements when a retired generation is purged (#953)'
   assert.equal(manager.generations.size, 2);
   assert.equal(gauge(), 2, 'the retired generation still counts until it is purged');
 
+  // #944 made the grace window exclusive, so a generation can only be purged
+  // once the clock has moved past `retiredAt + retirementGraceMs`. Give the
+  // 0ms window one tick to pass; the held snapshot lease keeps it alive.
+  await new Promise(resolve => setTimeout(resolve, 2));
   original.release();
   assert.equal(manager.generations.size, 1);
   assert.equal(gauge(), 1, 'purge decrements the gauge to the live signer count');
