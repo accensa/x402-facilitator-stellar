@@ -176,7 +176,8 @@ describe('JWT verifier and middleware (#966, #967)', () => {
     const req = { headers: { authorization: `Bearer ${token}` }, ip: '127.0.0.1', span: {} };
     await mw.requireApiKey(req, r);
     assert.equal(r.statusCode, 200);
-    assert.equal(req.keyId, 'SVC-1');
+    // JWT subject stays as issued; only the API-key path uppercases (#912).
+    assert.equal(req.keyId, 'svc-1');
     assert.deepEqual(req.scopes, ['pay']);
     assert.equal(req.jwtPayload.sub, 'svc-1');
 

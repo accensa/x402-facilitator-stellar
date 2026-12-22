@@ -24,7 +24,7 @@ const REDACTED_KEY_NAMES = new Set([
 ]);
 
 function isSensitiveKey(key) {
-  const lower = key.toLowerCase();
+  const lower = key.trim().toLowerCase();
   return REDACTED_KEY_NAMES.has(lower) || lower.endsWith('_secret') || lower.endsWith('-secret');
 }
 

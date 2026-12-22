@@ -19,10 +19,10 @@
  *   - the exit code is non-zero, which is what a supervisor, a health-check
  *     sidecar or CI keys on to tell "crashed" from "shut down cleanly".
  *
- * Deliberately no async work here: an `uncaughtException` handler must not
- * await. A graceful drain belongs to the SIGTERM/SIGINT path in server.js; by
- * the time an uncaught exception reaches us the process state is not safe to
- * keep serving on.
+ * `fatal` stays synchronous: an `uncaughtException` handler must not await, and
+ * a graceful drain belongs to the SIGTERM/SIGINT path in server.js. When an
+ * injected `exit` returns a thenable, `fatal` returns it so a caller can await
+ * the exit; a synchronous return is still ignored.
  */
 
 /**
@@ -31,8 +31,11 @@
  *
  * @param {object} [options]
  * @param {(message: string) => void} [options.log] - receives the diagnostic line
- * @param {(code: number) => void} [options.exit] - terminates the process
- * @returns {{ onUnhandledRejection: (reason: unknown) => void, onUncaughtException: (err: Error) => void }}
+ * @param {(code: number) => void | Promise<void>} [options.exit] - terminates the process
+ * @returns {{
+ *   onUnhandledRejection: (reason: unknown) => void | Promise<void>,
+ *   onUncaughtException: (err: Error) => void | Promise<void>,
+ * }}
  */
 export function createProcessErrorHandlers({
   log = message => console.error(message),
@@ -45,7 +48,10 @@ export function createProcessErrorHandlers({
     handling = true;
     const detail = error && error.stack ? error.stack : String(error);
     log(`[Fatal] ${label}: ${detail}`);
-    exit(1);
+    const result = exit(1);
+    if (result && typeof result.then === 'function') {
+      return result;
+    }
   }
 
   return {
@@ -61,7 +67,7 @@ export function createProcessErrorHandlers({
  * @param {NodeJS.Process|import('node:events').EventEmitter} target
  * @param {object} [options]
  * @param {(message: string) => void} [options.log]
- * @param {(code: number) => void} [options.exit]
+ * @param {(code: number) => void | Promise<void>} [options.exit]
  * @returns {{ onUnhandledRejection: Function, onUncaughtException: Function }}
  */
 export function installProcessErrorHandlers(target, { log, exit } = {}) {
