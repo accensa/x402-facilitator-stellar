@@ -27,6 +27,8 @@ pinned.
 
 ### Fixed
 
+- The Vault client now treats HTTP 401 as well as 403 as an expired or denied AppRole token, so a credential read that receives 401 re-authenticates once and retries. Other statuses, including 404 and 5xx, still propagate without an extra login (#920).
+
 - A verified JWT's subject (`sub`, or `azp` when `sub` is absent) is no longer uppercased before it becomes `req.keyId` (#912). Two subjects differing only in case now have separate rate-limit buckets, usage reports and audit actors, and a subject retains the spelling a downstream system knows. API-key ids are still uppercased as issued.
 
 - An empty `req.ip` is now rejected with `client_address_unresolved` instead of being attributed to the socket peer (#943).
