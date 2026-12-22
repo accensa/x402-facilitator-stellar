@@ -10,6 +10,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { Keypair, xdr } from '@stellar/stellar-sdk';
+import { performance } from 'node:perf_hooks';
 import { createReadinessChecker } from '../src/readiness.js';
 import { serve } from './helpers/app.js';
 
