@@ -143,13 +143,13 @@ export function createReadinessChecker(
     if (target.addresses.length === 0) {
       return { ok: false, error: 'no signer accounts configured', signers: [] };
     }
-    const results = [];
-    for (const addr of target.addresses) {
-      results.push(await checkSignerAddress(target.rpcUrl, addr));
-    }
-    if (target.feeBumpAddress) {
-      results.push(await checkSignerAddress(target.rpcUrl, target.feeBumpAddress));
-    }
+    const addresses = [
+      ...target.addresses,
+      ...(target.feeBumpAddress ? [target.feeBumpAddress] : []),
+    ];
+    const results = await Promise.all(
+      addresses.map(addr => checkSignerAddress(target.rpcUrl, addr)),
+    );
 
     const allOk = results.every(r => r.ok);
     const firstBalance = results[0]?.balance_stroops;
@@ -166,18 +166,10 @@ export function createReadinessChecker(
   }
 
   async function checkNetwork(target) {
-    let rpc;
-    try {
-      rpc = await checkRpc(target);
-    } catch (err) {
-      rpc = { ok: false, error: err.message };
-    }
-    let signer;
-    try {
-      signer = await checkSigners(target);
-    } catch (err) {
-      signer = { ok: false, error: err.message };
-    }
+    const [rpc, signer] = await Promise.all([
+      checkRpc(target).catch(err => ({ ok: false, error: err.message })),
+      checkSigners(target).catch(err => ({ ok: false, error: err.message })),
+    ]);
     const ready = rpc.ok && signer.ok;
     return {
       network: target.network,
@@ -199,10 +191,8 @@ export function createReadinessChecker(
     const fresh = cache && Date.now() - cache.checked_at_ms < cacheTtlMs;
     if (fresh) return cache.snapshot;
 
-    const networks = {};
-    for (const target of targets) {
-      networks[target.network] = await checkNetwork(target);
-    }
+    const checkedNetworks = await Promise.all(targets.map(checkNetwork));
+    const networks = Object.fromEntries(checkedNetworks.map(network => [network.network, network]));
     const networkList = Object.values(networks);
     // At least one network can settle. A deployment with no networks at all has
     // nothing to be unready for, so it keeps the old vacuous truth.

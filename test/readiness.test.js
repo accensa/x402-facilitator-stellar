@@ -230,6 +230,28 @@ describe('readiness checker', () => {
     assert.deepEqual(report.degraded_networks, []);
   });
 
+  test('slow network checks run concurrently', async () => {
+    const config = configWith([
+      ['stellar:testnet', 'http://testnet.rpc'],
+      ['stellar:pubnet', 'http://pubnet.rpc'],
+    ]);
+    const stub = rpcStub();
+    const checker = createReadinessChecker(config, {
+      rpcCall: async (...args) => {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        return stub(...args);
+      },
+      cacheTtlMs: 0,
+    });
+
+    const startedAt = performance.now();
+    const report = await checker.check();
+    const elapsedMs = performance.now() - startedAt;
+
+    assert.equal(report.ok, true);
+    assert.ok(elapsedMs < 350, `two networks took ${elapsedMs.toFixed(0)}ms`);
+  });
+
   test('an unfunded signer on one network degrades it without failing the instance', async () => {
     const funded = rpcStub();
     const unfunded = rpcStub({ accountMissing: true });

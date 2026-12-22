@@ -25,6 +25,9 @@ pinned.
 
 ### Fixed
 
+- Readiness now checks all networks, RPC health, and signer accounts concurrently;
+  the existing per-RPC timeout bounds the network-check phase regardless of the
+  configured network and signer counts (#886).
 - Readiness now compares signer balances and funding floors as `BigInt`, and
   reports `balance_stroops` as an exact decimal string instead of a potentially
   rounded number (#887).
