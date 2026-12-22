@@ -1,10 +1,10 @@
 /**
- * JWT Bearer dispatch against a configured dotted API key (#658).
+ * JWT Bearer dispatch against a configured dotted API key (#658, #908).
  *
- * A configured API key whose secret contains a dot used to be routed into the
- * JWT verifier by the `token.includes('.')` dispatch, so the timing-safe API
- * key comparison never ran and a valid key was answered 401. The verifier
- * failure must fall back to the key comparison before rejecting the caller.
+ * A dotted secret cannot be told apart from a JWT by shape. Once a JWT
+ * verifier is configured, a Bearer token containing a dot goes to the JWT
+ * check and a failure is final: it must not be retried as an API key (#908).
+ * Without a JWT verifier, the API-key path still accepts a configured dotted key.
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -46,7 +46,20 @@ async function startJwksServer() {
 }
 
 describe('JWT Bearer dispatch with a dotted configured key (#658)', () => {
-  test('a configured API key containing a dot authenticates once a JWT verifier is present', async () => {
+  test('a configured API key containing a dot authenticates without a JWT verifier', async () => {
+    const app = await serve({
+      config: testConfig({ apiKeys: [`admin:${DOTTED_KEY}`] }),
+    });
+    try {
+      const res = await app.post('/verify', VALID_BODY, { authorization: `Bearer ${DOTTED_KEY}` });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { isValid: true });
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('a configured dotted key is refused rather than retried after JWT failure', async () => {
     const app = await serve({
       config: authConfig([`admin:${DOTTED_KEY}`], {
         jwksUri: 'http://127.0.0.1:1/jwks.json',
@@ -56,8 +69,10 @@ describe('JWT Bearer dispatch with a dotted configured key (#658)', () => {
     });
     try {
       const res = await app.post('/verify', VALID_BODY, { authorization: `Bearer ${DOTTED_KEY}` });
-      assert.equal(res.status, 200);
-      assert.deepEqual(await res.json(), { isValid: true });
+      assert.equal(res.status, 401);
+      const body = await res.json();
+      assert.equal(body.isValid, false);
+      assert.equal(body.invalidReason, 'invalid_token');
     } finally {
       await app.close();
     }
@@ -101,7 +116,7 @@ describe('JWT Bearer dispatch with a dotted configured key (#658)', () => {
       assert.equal(res.status, 401);
       const body = await res.json();
       assert.equal(body.isValid, false);
-      assert.equal(body.invalidReason, 'invalid_api_key');
+      assert.equal(body.invalidReason, 'invalid_token');
     } finally {
       await app.close();
     }
