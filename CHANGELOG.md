@@ -27,6 +27,15 @@ pinned.
 
 ### Fixed
 
+- Readiness now checks all networks, RPC health, and signer accounts concurrently;
+  the existing per-RPC timeout bounds the network-check phase regardless of the
+  configured network and signer counts (#886).
+- Readiness now compares signer balances and funding floors as `BigInt`, and
+  reports `balance_stroops` as an exact decimal string instead of a potentially
+  rounded number (#887).
+- CORS preflights now allow `Idempotency-Key`, so browser clients can use the
+  documented `/settle` retry key without the preflight blocking the request (#888).
+
 - Unmatched request spans now use the fixed `'<unmatched>'` value for
   `http.route`, instead of indexing one span dimension per requested path
   (#918).
