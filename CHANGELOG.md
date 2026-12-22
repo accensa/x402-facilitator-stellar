@@ -15,6 +15,8 @@ pinned.
 
 ### Security
 
+- The MCP worker wrapper is documented as a timeout/heap limit, not a security sandbox: registered
+  handlers retain `process.env` and Node.js capabilities, so only trusted handler code should be used (#915).
 - `createJwtVerifier` and `createAuthMiddlewareWithJwt` now require non-empty `issuer` and `audience`
   claims and refuse to start a JWT verifier without them, preventing tokens minted for another issuer
   or audience at the same JWKS from authenticating against payment routes (#914).

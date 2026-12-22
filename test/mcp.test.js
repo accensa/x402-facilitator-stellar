@@ -213,6 +213,20 @@ test('MCP Sandbox Execution', async t => {
     assert.equal(result.result, 42);
   });
 
+  await t.test('worker handlers can read process.env; the worker is not a security boundary', async () => {
+    const name = 'MCP_SANDBOX_TEST_SECRET';
+    const previous = process.env[name];
+    process.env[name] = 'test-secret';
+
+    try {
+      const result = await executeInSandbox('readEnvironment', { name }, { registryPath });
+      assert.equal(result.value, 'test-secret');
+    } finally {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    }
+  });
+
   await t.test('executeInSandbox enforces timeout', async () => {
     await assert.rejects(
       executeInSandbox('slow', {}, { registryPath, timeoutMs: 100 }),
