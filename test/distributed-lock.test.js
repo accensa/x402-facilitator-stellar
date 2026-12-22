@@ -23,18 +23,23 @@ import {
  */
 function fakeNode({ down = false } = {}) {
   const locks = new Map(); // key -> { value, expireAt }
+  // `down` may be a boolean or a predicate, so a test can flip the node from
+  // unreachable to reachable without rebuilding the lock manager.
+  const isDown = () => (typeof down === 'function' ? down() : down);
   return {
-    status: down ? 'connecting' : 'ready',
+    get status() {
+      return isDown() ? 'connecting' : 'ready';
+    },
     calls: [],
     async evalsha(_hash, _numKeys, _args) {
       this.calls.push('evalsha');
-      if (down) throw new Error('Connection is closed.');
+      if (isDown()) throw new Error('Connection is closed.');
       const err = new Error('NOSCRIPT No matching script. Please use EVAL.');
       throw err;
     },
     async eval(script, numKeys, args) {
       this.calls.push('eval');
-      if (down) throw new Error('Connection is closed.');
+      if (isDown()) throw new Error('Connection is closed.');
       const [key, value, ttl] = args;
       const now = Date.now();
       const current = locks.get(key);
@@ -59,6 +64,14 @@ function fakeNode({ down = false } = {}) {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function waitFor(predicate, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) assert.fail('timed out waiting for condition');
+    await sleep(10);
+  }
+}
 
 describe('memory lock', () => {
   test('serializes holders of the same key', async () => {
@@ -185,6 +198,70 @@ describe('redlock over multiple nodes', () => {
       warns.some(m => m.includes('degrading')),
       'degradation must be logged',
     );
+    await lock.quit();
+  });
+
+  test('outage then recovery restores distributed locking and logs once', async () => {
+    let down = true;
+    const nodes = [
+      fakeNode({ down: () => down }),
+      fakeNode({ down: () => down }),
+      fakeNode({ down: () => down }),
+    ];
+    const warns = [];
+    const logs = [];
+    const lock = createDistributedLock({
+      nodes: ['redis://n1', 'redis://n2', 'redis://n3'],
+      ttlMs: 500,
+      acquireTimeoutMs: 150,
+      retryDelayMs: 10,
+      probeIntervalMs: 20,
+      createClient: urls => urls.map((_, i) => nodes[i]),
+      warn: m => warns.push(m),
+      log: m => logs.push(m),
+    });
+
+    try {
+      // Outage: the call degrades to the in-process mutex.
+      assert.equal(await lock.withLock('k', async () => 'degraded'), 'degraded');
+      assert.ok(warns.some(m => m.includes('degrading')));
+
+      // Let at least one probe run and fail while Redis is still down.
+      await sleep(60);
+      assert.equal(logs.length, 0, 'a failed probe must not claim recovery');
+
+      // Redis comes back; the next successful probe restores the Redlock path.
+      down = false;
+      await waitFor(() => logs.some(m => m.includes('restoring distributed locking')));
+
+      const before = nodes[0].calls.length;
+      await lock.withLock('k', async () => {});
+      assert.ok(
+        nodes[0].calls.length > before,
+        'a call after recovery must go through Redis again',
+      );
+
+      // Restoration is logged once, not on every later call.
+      await lock.withLock('k', async () => {});
+      await lock.withLock('k', async () => {});
+      assert.equal(logs.filter(m => m.includes('restoring distributed locking')).length, 1);
+    } finally {
+      await lock.quit();
+    }
+  });
+
+  test('does not probe Redis on every call while degraded', async () => {
+    const { lock, nodes } = build({ down: true });
+    await lock.withLock('k', async () => {});
+    const callsAfterDegrade = nodes.reduce((sum, n) => sum + n.calls.length, 0);
+
+    // probeIntervalMs is longer than these calls, so no probe should fire.
+    for (let i = 0; i < 5; i++) {
+      await lock.withLock('k', async () => {});
+    }
+
+    const callsAfterMore = nodes.reduce((sum, n) => sum + n.calls.length, 0);
+    assert.equal(callsAfterMore, callsAfterDegrade);
     await lock.quit();
   });
 

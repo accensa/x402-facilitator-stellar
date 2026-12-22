@@ -104,6 +104,80 @@ export function validatePaymentFields(body) {
 }
 
 /**
+ * Validates a discovery registration body. Discovery bodies carry the resource
+ * description in paymentPayload; they do not carry paymentRequirements, so the
+ * payment-body validator would reject every registration. We only require the
+ * fields a discovery body actually carries.
+ *
+ * @param {unknown} body - the parsed JSON request body (req.body)
+ * @param {{networks: string[]}} config
+ * @returns {{valid: true, paymentPayload: object, paymentRequirements: object|undefined}
+ *   | {valid: false, field: string, reason: string, message: string}}
+ */
+export function validateDiscoveryBody(body, config) {
+  const paymentPayload = body?.paymentPayload;
+  if (!isPlainObject(paymentPayload)) {
+    return invalid('paymentPayload', 'invalid_request', 'paymentPayload must be an object');
+  }
+
+  const paymentRequirements = body?.paymentRequirements;
+  if (
+    paymentRequirements === undefined &&
+    paymentPayload.network !== undefined &&
+    !config.networks.includes(paymentPayload.network)
+  ) {
+    return invalid(
+      'paymentPayload.network',
+      'unsupported_network',
+      `network "${String(paymentPayload.network)}" is not served by this instance (serves: ${config.networks.join(', ')})`,
+    );
+  }
+  if (paymentRequirements !== undefined) {
+    if (!isPlainObject(paymentRequirements)) {
+      return invalid(
+        'paymentRequirements',
+        'invalid_request',
+        'paymentRequirements must be an object',
+      );
+    }
+    if (
+      paymentRequirements.network !== undefined &&
+      (typeof paymentRequirements.network !== 'string' || paymentRequirements.network === '')
+    ) {
+      return invalid(
+        'paymentRequirements.network',
+        'invalid_request',
+        'paymentRequirements.network must be a non-empty string',
+      );
+    }
+    if (
+      typeof paymentRequirements.network === 'string' &&
+      !config.networks.includes(paymentRequirements.network)
+    ) {
+      return invalid(
+        'paymentRequirements.network',
+        'unsupported_network',
+        `network "${paymentRequirements.network}" is not served by this instance (serves: ${config.networks.join(', ')})`,
+      );
+    }
+    if (
+      paymentRequirements.scheme !== undefined &&
+      (typeof paymentRequirements.scheme !== 'string' || paymentRequirements.scheme === '')
+    ) {
+      return invalid(
+        'paymentRequirements.scheme',
+        'invalid_request',
+        'paymentRequirements.scheme must be a non-empty string',
+      );
+    }
+    const match = validatePayloadMatch(paymentPayload, paymentRequirements);
+    if (!match.valid) return match;
+  }
+
+  return { valid: true, paymentPayload, paymentRequirements };
+}
+
+/**
  * @param {unknown} body - the parsed JSON request body (req.body)
  * @param {{networks: string[]}} config - resolved config; networks is the
  *   allowlist of CAIP-2 network identifiers this instance serves

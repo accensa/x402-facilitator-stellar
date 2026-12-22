@@ -81,13 +81,19 @@ describe('CORS: authenticated payment routes', () => {
     try {
       const res = await app.request('/verify', {
         method: 'OPTIONS',
-        headers: { origin: ALLOWED, 'access-control-request-method': 'POST' },
+        headers: {
+          origin: ALLOWED,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers':
+            'Authorization, Content-Type, X-402-Payment, Idempotency-Key',
+        },
       });
       assert.equal(res.status, 204);
       assert.equal(res.headers.get('access-control-allow-origin'), ALLOWED);
       const allowHeaders = (res.headers.get('access-control-allow-headers') ?? '').toLowerCase();
       assert.ok(allowHeaders.includes('authorization'), 'Authorization must be allowed');
       assert.ok(allowHeaders.includes('content-type'), 'Content-Type must be allowed');
+      assert.ok(allowHeaders.includes('idempotency-key'), 'Idempotency-Key must be allowed');
     } finally {
       await app.close();
     }
@@ -332,7 +338,12 @@ describe('CORS: merchant domain patterns (#414)', () => {
         .map(name => name.toLowerCase());
       // Exactly the required set — nothing a browser may send is advertised
       // beyond it.
-      assert.deepEqual(allowHeaders.sort(), ['authorization', 'content-type', 'x-402-payment']);
+      assert.deepEqual(allowHeaders.sort(), [
+        'authorization',
+        'content-type',
+        'idempotency-key',
+        'x-402-payment',
+      ]);
     } finally {
       await app.close();
     }

@@ -247,6 +247,10 @@ export class CrdtRateLimitStore {
    * operational; when the database returns, the merge converges.
    */
   async increment(bucketId, amount, resetAt, now) {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new RangeError(`rate-limit increment amount must be positive, got ${amount}`);
+    }
+
     const existing = this.local.get(bucketId);
     let localCount;
 

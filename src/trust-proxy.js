@@ -255,19 +255,21 @@ function compileTrustList(trust) {
 
 /**
  * Parses an X-Forwarded-For header value into its entries, left to right.
- * Entries are trimmed and empties dropped; validity is NOT enforced here —
- * an entry that is not an IP simply never matches the trust list, so the
- * walk stops at it, which is where a spoofed chain ends anyway.
+ * Entries are trimmed and empties dropped. An entry that is not an IP is
+ * dropped together with everything left of it: nothing beyond it can be
+ * vouched for, and skipping only the junk would expose client-written
+ * entries to the walk.
  *
  * @param {unknown} raw - the raw header value
  * @returns {Array<string>}
  */
 export function parseForwardedFor(raw) {
   if (raw === undefined || raw === null) return [];
-  return String(raw)
+  const entries = String(raw)
     .split(',')
     .map(entry => entry.trim())
     .filter(Boolean);
+  return entries.slice(entries.findLastIndex(entry => net.isIP(entry) === 0) + 1);
 }
 
 /**
