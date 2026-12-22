@@ -395,13 +395,23 @@ export class MemoryCatalogStore extends CatalogStore {
    * an empty sweep leaves the catalog untouched, and its validators valid.
    */
   async pruneExpired() {
-    let pruned = 0;
+    // Decide from a snapshot, then remove (#938). The entry judged expired is the
+    // one that goes, and its payTo is decremented only if it actually went: if the
+    // key now holds a different entry (an upsert re-created the listing after it was
+    // judged), that entry is live, keeps its slot and keeps its count, so a prune and
+    // a concurrent re-create can never decrement twice for one increment. A read
+    // that already holds the old entry keeps a complete object; nothing here
+    // mutates it. Nothing is awaited, so the payment path is never blocked on it.
+    const candidates = [];
     for (const [key, entry] of this.resources) {
-      if (this._isExpired(entry)) {
-        this.resources.delete(key);
-        this._decrementPayToCount(entry.payTo);
-        pruned += 1;
-      }
+      if (this._isExpired(entry)) candidates.push([key, entry]);
+    }
+    let pruned = 0;
+    for (const [key, entry] of candidates) {
+      if (this.resources.get(key) !== entry) continue;
+      this.resources.delete(key);
+      this._decrementPayToCount(entry.payTo);
+      pruned += 1;
     }
     if (pruned > 0) {
       this._version += 1;
