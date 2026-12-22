@@ -147,6 +147,15 @@ export function createReadinessChecker(
     }
   }
 
+  /**
+   * Checks every configured signer and the optional fee-bump account.
+   *
+   * The summary `balance_stroops` is the LOWEST balance among the addresses
+   * that reported one, not the first signer's balance: it is the number an
+   * operator dashboard or alert rule reads, and the account closest to the
+   * funding floor is the one that will stop settlement first. Per-account
+   * balances remain in `signers`.
+   */
   async function checkSigners(target) {
     if (target.addresses.length === 0) {
       return { ok: false, error: 'no signer accounts configured', signers: [] };
@@ -160,17 +169,21 @@ export function createReadinessChecker(
     );
 
     const allOk = results.every(r => r.ok);
-    const firstBalance = results[0]?.balance_stroops;
+    const lowestBalance = results.reduce((lowest, result) => {
+      const balance = result.balance_stroops;
+      if (typeof balance !== 'string') return lowest;
+      return lowest === undefined || BigInt(balance) < BigInt(lowest) ? balance : lowest;
+    }, undefined);
     if (!allOk) {
       const failing = results.filter(r => !r.ok);
       return {
         ok: false,
-        balance_stroops: firstBalance,
+        balance_stroops: lowestBalance,
         error: failing.map(f => f.error).join('; '),
         signers: results,
       };
     }
-    return { ok: true, balance_stroops: firstBalance, signers: results };
+    return { ok: true, balance_stroops: lowestBalance, signers: results };
   }
 
   async function checkNetwork(target) {
