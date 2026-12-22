@@ -30,6 +30,8 @@ pinned.
   (#918).
 - Server request spans now record `http.status_code` when the response finishes
   and mark 5xx responses as errors; 4xx responses remain non-error spans (#917).
+- Gauge decrements can now go negative, making an unmatched decrement visible;
+  each gauge logs its first underflow once (#916).
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
   resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).
