@@ -27,6 +27,18 @@ pinned.
 
 ### Fixed
 
+- `redact()` now trims key names before the sensitive-name check, so a headers object
+  carrying `'authorization '` (trailing whitespace) is redacted instead of logged verbatim (#951).
+- Invalid `LOG_LEVEL` values are now surfaced via `parseLogLevelReport()` and a startup warning
+  while the `info` fallback remains unchanged. The warning redacts secret-shaped values, and an
+  inherited property name such as `constructor` or `__proto__` is treated as invalid (#952).
+- The signer gauge (`x402_signer_active`) now decrements when `KeyManager._purgeRetired` removes
+  a retired generation, so it tracks the live signer count instead of growing forever (#953).
+- Discovery registration bodies are validated with `validateDiscoveryBody`, so a valid body
+  without `paymentRequirements` is accepted while a missing `paymentPayload` still fails. A
+  payload-only body's `paymentPayload.network` is checked against the served networks and stored
+  on the catalog resource (#954).
+
 - Readiness now checks all networks, RPC health, and signer accounts concurrently;
   the existing per-RPC timeout bounds the network-check phase regardless of the
   configured network and signer counts (#886).

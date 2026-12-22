@@ -351,6 +351,48 @@ describe('src/payment-body.js', () => {
     assert.deepEqual(res.paymentPayload, validBody.paymentPayload);
   });
 
+  test('readDiscoveryBody accepts a discovery body without paymentRequirements (#954)', () => {
+    const validBody = {
+      paymentPayload: {
+        resource: { url: 'https://api.example.com', serviceName: 'test' },
+      },
+    };
+    const config = { networks: ['stellar:testnet'] };
+    const req = {
+      body: validBody,
+      // Fastify's shared payment schema reports paymentRequirements as missing.
+      validationError: {
+        validation: [{ keyword: 'required', params: { missingProperty: 'paymentRequirements' } }],
+      },
+    };
+    const reply = {};
+    const res = readDiscoveryBody(req, reply, config);
+    assert.ok(res !== null);
+    assert.deepEqual(res.paymentPayload, validBody.paymentPayload);
+    assert.deepEqual(res.paymentRequirements, {});
+  });
+
+  test('readDiscoveryBody rejects a missing paymentPayload', () => {
+    const config = { networks: ['stellar:testnet'] };
+    const req = { body: { paymentRequirements: { scheme: 'exact', network: 'stellar:testnet' } } };
+    let statusCode;
+    let sentBody;
+    const reply = {
+      code(c) {
+        statusCode = c;
+        return this;
+      },
+      send(b) {
+        sentBody = b;
+        return this;
+      },
+    };
+    const res = readDiscoveryBody(req, reply, config);
+    assert.equal(res, null);
+    assert.equal(statusCode, 400);
+    assert.deepEqual(sentBody, { error: 'invalid_resource', reason: 'invalid_request' });
+  });
+
   test('readDiscoveryBody rejects an unserved network with a network reason (#871)', () => {
     const config = { networks: ['stellar:testnet'] };
     const req = {
