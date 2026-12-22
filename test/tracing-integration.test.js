@@ -68,7 +68,12 @@ const facilitator = {
 };
 
 const rateLimiter = {
+  failVerify: false,
   async checkVerify() {
+    if (this.failVerify) {
+      this.failVerify = false;
+      throw new Error('test failure');
+    }
     return { allowed: true };
   },
   async recordVerify() {},
@@ -130,11 +135,19 @@ test('W3C trace context propagates and spans carry metadata', { timeout: 30000 }
     const sc = clientSpan.spanContext();
     const headers = { 'content-type': 'application/json' };
     propagation.inject(context.active(), headers);
-    const body = await postJson(url, payload, headers);
-    assert.equal(body.transaction, 'tx_deadbeef');
+    const response = await postJson(url, payload, headers);
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.transaction, 'tx_deadbeef');
     clientSpan.end();
     return { traceId: sc.traceId, spanId: sc.spanId };
   });
+
+  const badKeyResponse = await postJson(url, payload, { 'idempotency-key': 'invalid key' });
+  assert.equal(badKeyResponse.statusCode, 400);
+
+  rateLimiter.failVerify = true;
+  const failedResponse = await postJson(url.replace('/settle', '/verify'), payload);
+  assert.equal(failedResponse.statusCode, 500);
 
   await app.close();
   // Forces a flush so every span (client, server, scheme) reaches the collector.
@@ -175,6 +188,25 @@ test('W3C trace context propagates and spans carry metadata', { timeout: 30000 }
   );
   assert.equal(inboundAttrs['tenant.id'], 'open');
   assert.equal(inboundAttrs['http.route'], '/settle');
+  assert.equal(Number(inboundAttrs['http.status_code']), 200);
+
+  const settle400Span = spans.find(s => {
+    const attrs = Object.fromEntries(
+      (s.attributes ?? []).map(a => [a.key, a.value.stringValue ?? a.value.intValue]),
+    );
+    return s.name === 'HTTP POST /settle' && Number(attrs['http.status_code']) === 400;
+  });
+  assert.ok(settle400Span, 'the 400 response span should carry its HTTP status');
+  assert.equal(settle400Span.status.code, 0, 'a 4xx response should not set error status');
+
+  const verify500Span = spans.find(s => {
+    const attrs = Object.fromEntries(
+      (s.attributes ?? []).map(a => [a.key, a.value.stringValue ?? a.value.intValue]),
+    );
+    return s.name === 'HTTP POST /verify' && Number(attrs['http.status_code']) === 500;
+  });
+  assert.ok(verify500Span, 'the 500 response span should carry its HTTP status');
+  assert.equal(verify500Span.status.code, 2, 'a 5xx response should set error status');
 
   await new Promise(resolve => collector.close(resolve));
 });
@@ -182,17 +214,21 @@ test('W3C trace context propagates and spans carry metadata', { timeout: 30000 }
 /** Minimal JSON POST over Node's http client. */
 function postJson(url, body, headers = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request(url, { method: 'POST', headers }, res => {
-      let data = '';
-      res.on('data', c => (data += c));
-      res.on('end', () => {
-        try {
-          resolve(JSON.parse(data));
-        } catch (err) {
-          reject(err);
-        }
-      });
-    });
+    const req = http.request(
+      url,
+      { method: 'POST', headers: { 'content-type': 'application/json', ...headers } },
+      res => {
+        let data = '';
+        res.on('data', c => (data += c));
+        res.on('end', () => {
+          try {
+            resolve({ statusCode: res.statusCode, body: JSON.parse(data) });
+          } catch (err) {
+            reject(err);
+          }
+        });
+      },
+    );
     req.on('error', reject);
     req.end(body);
   });

@@ -52,7 +52,7 @@ const DEFAULT_TESTNET_RPC = 'https://soroban-testnet.stellar.org';
  *   injected by tests to simulate an unreachable or misbehaving RPC
  * @param {number} [overrides.timeoutMs]
  * @param {number} [overrides.cacheTtlMs]
- * @param {number} [overrides.minBalanceStroops]
+ * @param {number|string|bigint} [overrides.minBalanceStroops]
  * @param {Function} [overrides.db] - async () => { ok: boolean, error?: string };
  *   database connectivity check
  * @param {Function} [overrides.redis] - async () => { ok: boolean, error?: string };
@@ -66,7 +66,7 @@ export function createReadinessChecker(
     rpcCall,
     timeoutMs = Number(process.env.READINESS_TIMEOUT_MS ?? 3_000),
     cacheTtlMs = Number(process.env.READINESS_CACHE_TTL_MS ?? 5_000),
-    minBalanceStroops = Number(process.env.READINESS_FUNDING_FLOOR_STROOPS ?? 0),
+    minBalanceStroops = process.env.READINESS_FUNDING_FLOOR_STROOPS ?? 0,
     breakerStates = () => null,
     catalog = null,
     db = null,
@@ -74,6 +74,7 @@ export function createReadinessChecker(
     rateLimiterBackend = null,
   } = {},
 ) {
+  const minBalance = BigInt(minBalanceStroops);
   const call = rpcCall ?? ((url, body) => defaultRpcCall(url, body, timeoutMs));
   const targets = config.networks.map(network => {
     const netConfig = config.perNetwork[network];
@@ -122,13 +123,14 @@ export function createReadinessChecker(
       // Soroban RPC's getLedgerEntries returns each entry's ledger data under
       // the `xdr` field (key/xdr/lastModifiedLedgerSeq/extXdr), not `val`.
       const entryData = xdr.LedgerEntryData.fromXDR(entries[0].xdr, 'base64');
-      const balance = Number(entryData.account().balance());
-      if (balance < minBalanceStroops) {
+      const balanceStroops = BigInt(entryData.account().balance().toString());
+      const balance = balanceStroops.toString();
+      if (balanceStroops < minBalance) {
         return {
           ok: false,
           address,
           balance_stroops: balance,
-          error: `signer ${address} balance ${balance} is below floor ${minBalanceStroops}`,
+          error: `signer ${address} balance ${balance} is below floor ${minBalance}`,
         };
       }
       return { ok: true, address, balance_stroops: balance };
@@ -141,13 +143,13 @@ export function createReadinessChecker(
     if (target.addresses.length === 0) {
       return { ok: false, error: 'no signer accounts configured', signers: [] };
     }
-    const results = [];
-    for (const addr of target.addresses) {
-      results.push(await checkSignerAddress(target.rpcUrl, addr));
-    }
-    if (target.feeBumpAddress) {
-      results.push(await checkSignerAddress(target.rpcUrl, target.feeBumpAddress));
-    }
+    const addresses = [
+      ...target.addresses,
+      ...(target.feeBumpAddress ? [target.feeBumpAddress] : []),
+    ];
+    const results = await Promise.all(
+      addresses.map(addr => checkSignerAddress(target.rpcUrl, addr)),
+    );
 
     const allOk = results.every(r => r.ok);
     const firstBalance = results[0]?.balance_stroops;
@@ -164,18 +166,10 @@ export function createReadinessChecker(
   }
 
   async function checkNetwork(target) {
-    let rpc;
-    try {
-      rpc = await checkRpc(target);
-    } catch (err) {
-      rpc = { ok: false, error: err.message };
-    }
-    let signer;
-    try {
-      signer = await checkSigners(target);
-    } catch (err) {
-      signer = { ok: false, error: err.message };
-    }
+    const [rpc, signer] = await Promise.all([
+      checkRpc(target).catch(err => ({ ok: false, error: err.message })),
+      checkSigners(target).catch(err => ({ ok: false, error: err.message })),
+    ]);
     const ready = rpc.ok && signer.ok;
     return {
       network: target.network,
@@ -197,10 +191,8 @@ export function createReadinessChecker(
     const fresh = cache && Date.now() - cache.checked_at_ms < cacheTtlMs;
     if (fresh) return cache.snapshot;
 
-    const networks = {};
-    for (const target of targets) {
-      networks[target.network] = await checkNetwork(target);
-    }
+    const checkedNetworks = await Promise.all(targets.map(checkNetwork));
+    const networks = Object.fromEntries(checkedNetworks.map(network => [network.network, network]));
     const networkList = Object.values(networks);
     // At least one network can settle. A deployment with no networks at all has
     // nothing to be unready for, so it keeps the old vacuous truth.

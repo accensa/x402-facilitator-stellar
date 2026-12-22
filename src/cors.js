@@ -210,11 +210,11 @@ export function createCorsHook(corsConfig = {}) {
 /**
  * Request headers a browser must be allowed to send on an x402 payment call
  * (#414). `Authorization` carries the caller's credential, `Content-Type` every
- * JSON POST, and `X-402-Payment` the payment header a client retries with —
- * nothing else is needed by an x402 caller, so a preflight advertises exactly
+ * JSON POST, `X-402-Payment` the payment header a client retries with, and
+ * `Idempotency-Key` the settlement retry key — a preflight advertises exactly
  * this list and no wider surface.
  */
-const ALLOWED_REQUEST_HEADERS = 'Authorization, Content-Type, X-402-Payment';
+const ALLOWED_REQUEST_HEADERS = 'Authorization, Content-Type, X-402-Payment, Idempotency-Key';
 
 /**
  * Default max-age seconds for preflight responses, per route class (#678).
