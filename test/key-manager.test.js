@@ -33,7 +33,7 @@ test('KeyManager derives stable key IDs and rotates without purging leased gener
   assert.deepEqual(manager.getActiveKeyIds(), [keyId(second)]);
   assert.equal(manager.generations.size, 2);
 
-  manager.retirementGraceMs = 0;
+  manager.retirementGraceMs = -1; // window already over
   original.release();
   assert.equal(manager.generations.size, 1);
   assert.equal(await manager.refresh(), false);
@@ -135,4 +135,28 @@ test('KeyManager refresh rejects a malformed key before installing a generation 
 
   await assert.rejects(() => manager.refresh(), /invalid Stellar secret key/);
   assert.equal(manager.generations.size, 1, 'a corrupt key source must not create a generation');
+});
+
+test('a retired generation survives its whole grace window and is purged after it', async t => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  let keys = [first];
+  const manager = new KeyManager({
+    network: 'stellar:testnet',
+    secrets: keys,
+    loadKeys: async () => keys,
+    createSigner: signer,
+  });
+  keys = [second];
+  await manager.refresh();
+
+  // Releasing a snapshot of the current generation runs the purge without waiting for the timer.
+  const purge = () => manager.snapshot().release();
+
+  t.mock.timers.tick(manager.retirementGraceMs);
+  purge();
+  assert.equal(manager.generations.size, 2, 'still held at the boundary');
+
+  t.mock.timers.tick(1);
+  purge();
+  assert.equal(manager.generations.size, 1, 'purged once the window is over');
 });
