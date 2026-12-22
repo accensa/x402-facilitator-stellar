@@ -216,10 +216,10 @@ describe('readiness checker', () => {
     const report = await checker.check();
     const signer = report.networks['stellar:testnet'].checks.signer_funded;
     assert.equal(signer.ok, true);
-    assert.equal(signer.balance_stroops, 2_000_000);
+    assert.equal(signer.balance_stroops, '2000000');
     assert.deepEqual(
       signer.signers.map(result => result.balance_stroops),
-      [10_000_000_000, 2_000_000],
+      ['10000000000', '2000000'],
       'the per-signer detail still lists every checked address',
     );
   });
@@ -249,7 +249,7 @@ describe('readiness checker', () => {
     const report = await checker.check();
     const signer = report.networks['stellar:testnet'].checks.signer_funded;
     assert.equal(signer.ok, false);
-    assert.equal(signer.balance_stroops, 500);
+    assert.equal(signer.balance_stroops, '500');
     assert.match(signer.error, /below floor 1000000/);
   });
 

@@ -171,8 +171,8 @@ export function createReadinessChecker(
     const allOk = results.every(r => r.ok);
     const lowestBalance = results.reduce((lowest, result) => {
       const balance = result.balance_stroops;
-      if (!Number.isFinite(balance)) return lowest;
-      return lowest === undefined || balance < lowest ? balance : lowest;
+      if (typeof balance !== 'string') return lowest;
+      return lowest === undefined || BigInt(balance) < BigInt(lowest) ? balance : lowest;
     }, undefined);
     if (!allOk) {
       const failing = results.filter(r => !r.ok);
