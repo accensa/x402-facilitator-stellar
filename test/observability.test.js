@@ -202,6 +202,25 @@ test('active_verifications tracks an upstream verify while it is in flight', asy
   }
 });
 
+test('active_verifications exposes underflow and warns only once', () => {
+  const metrics = createMetrics();
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = message => warnings.push(message);
+
+  try {
+    metrics.incActiveVerifications();
+    metrics.decActiveVerifications();
+    metrics.decActiveVerifications();
+
+    assert.match(metrics.render(), /active_verifications -1/);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /active_verifications.*below zero/);
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
 test('metrics reflect observed requests, settlements, fees and signer state', async () => {
   const metrics = createMetrics();
   const app = await serve({
