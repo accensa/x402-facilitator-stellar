@@ -15,6 +15,8 @@ pinned.
 
 ### Security
 
+- A Bearer token that fails JWT verification is now refused with `401` and its JWT failure reason is kept in the audit record; it is no longer retried as an API key, so a key list that accepts a token-shaped value cannot authenticate a rejected token (#908).
+
 - A source inside `RATE_LIMIT_ALLOWLIST` now bypasses only the request buckets on `/settle`, not the daily sponsored-fee ceiling. The allowlist is a trusted-source exemption from request rate limits; the fee ceiling is a spend control, so an allowlisted caller is refused with `fee_ceiling_exceeded` once the 24-hour stroop budget is spent (the bypass is still audited as `rate_limit_bypass`).
 
 - The MCP worker wrapper is documented as a timeout/heap limit, not a security sandbox: registered
@@ -30,6 +32,10 @@ pinned.
 ### Fixed
 
 - `GET /readyz` now reports the lowest signer balance as `networks.<network>.checks.signer_funded.balance_stroops`, across every pool signer and the optional fee-bump account, instead of the first signer's balance. The `signers` array still carries each account's own balance, so the summary names the account closest to the funding floor.
+
+- `executeInSandbox` now rejects with an `McpInputError` when a worker exits with code 0 without posting a result, instead of leaving the tool promise pending forever (#906). A message still settles the promise first, and a normal result still resolves.
+- `createSandboxedTool` refuses a function, closure or bound method at wrap time with an `McpInputError` that names the reason: its captured scope and `this` binding cannot cross into the worker. Only a non-empty handler name exported by the registry is supported (#907).
+- A new idempotent `shutdownTracing()` export awaits `sdk.shutdown()` so the OTLP exporter flushes the last spans on a graceful stop. The server awaits it after the request drain, and the wait is bounded by the OTLP exporter timeout; disabled tracing resolves immediately (#909).
 
 - `GET /readyz` now reports `rpc_reachable.ok: false` with the configuration message `network <id> has no RPC URL configured` for a configured network without an RPC URL, instead of passing `undefined` to `fetch` and surfacing a raw `TypeError`. No RPC call is made for that network; the testnet package default is unchanged.
 

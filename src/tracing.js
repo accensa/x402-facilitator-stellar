@@ -33,8 +33,28 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { trace as apiTrace, trace, context, propagation, SpanStatusCode } from '@opentelemetry/api';
 
+const DEFAULT_EXPORTER_TIMEOUT_MS = 10_000;
+
 /** @type {import('@opentelemetry/sdk-node').NodeSDK | null} */
 let sdk = null;
+/** @type {Promise<void> | null} */
+let shutdownPromise = null;
+let shutdownTimeoutMs = DEFAULT_EXPORTER_TIMEOUT_MS;
+
+/**
+ * Resolves the OTLP exporter timeout from the standard environment variables,
+ * defaulting to the exporter's own 10s default. The same value bounds the
+ * shutdown wait so a stopped drain path cannot outlive the exporter.
+ *
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {number}
+ */
+function resolveExporterTimeout(env) {
+  const raw = env.OTEL_EXPORTER_OTLP_TRACES_TIMEOUT ?? env.OTEL_EXPORTER_OTLP_TIMEOUT;
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_EXPORTER_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_EXPORTER_TIMEOUT_MS;
+}
 
 /**
  * Parses an OTLP header string ("k1=v1,k2=v2") into an object, for backends
@@ -85,16 +105,24 @@ export function initTracing(env = process.env) {
 
   const endpoint = resolveOtlpEndpoint(env);
   const headers = parseHeaders(env.OTEL_EXPORTER_OTLP_HEADERS);
+  const exporterTimeoutMs = resolveExporterTimeout(env);
+  shutdownTimeoutMs = exporterTimeoutMs;
 
-  const exporter = new OTLPTraceExporter(
-    endpoint || Object.keys(headers).length ? { url: endpoint, headers } : {},
-  );
+  const exporterOptions = { timeoutMillis: exporterTimeoutMs };
+  if (endpoint) exporterOptions.url = endpoint;
+  if (Object.keys(headers).length) exporterOptions.headers = headers;
+  const exporter = new OTLPTraceExporter(exporterOptions);
 
   sdk = new NodeSDK({
     serviceName,
     resource: resourceFromAttributes({ 'service.name': serviceName }),
     textMapPropagator: new W3CTraceContextPropagator(),
     traceExporter: exporter,
+    // This module only produces traces. Without these empty lists NodeSDK
+    // creates default OTLP log/metric exporters, and their failures stall
+    // shutdown past the trace exporter timeout (#909).
+    logRecordProcessors: [],
+    metricReaders: [],
     instrumentations: [
       getNodeAutoInstrumentations({
         // Inbound server spans are created manually in app.js (see withRequestSpan):
@@ -115,6 +143,40 @@ export function initTracing(env = process.env) {
 
   sdk.start();
   return sdk;
+}
+
+/**
+ * Shuts down the tracing SDK and waits for the OTLP exporter to flush, so the
+ * last spans are not lost on a graceful stop (#909).
+ *
+ * Idempotent: concurrent and repeated calls share one shutdown attempt, and a
+ * call after the SDK stopped (or when tracing is disabled) resolves at once.
+ * The wait is bounded by the exporter timeout so shutdown cannot stall past it.
+ *
+ * @returns {Promise<void>}
+ */
+export function shutdownTracing() {
+  if (!sdk) return Promise.resolve();
+  if (shutdownPromise) return shutdownPromise;
+
+  const current = sdk;
+  const timeoutMs = shutdownTimeoutMs;
+  let timer;
+  const flush = Promise.resolve().then(() => current.shutdown());
+  // Prevent an unhandled rejection if the timeout wins the race below.
+  flush.catch(() => {});
+
+  const bounded = new Promise(resolve => {
+    timer = setTimeout(resolve, timeoutMs);
+    timer.unref?.();
+  });
+
+  shutdownPromise = Promise.race([flush, bounded]).finally(() => {
+    clearTimeout(timer);
+    if (sdk === current) sdk = null;
+    shutdownPromise = null;
+  });
+  return shutdownPromise;
 }
 
 /** The tracer used by the transport for scheme-level spans. */
