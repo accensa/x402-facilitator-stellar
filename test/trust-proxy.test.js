@@ -332,3 +332,22 @@ describe('TRUST_PROXY list validation', () => {
     );
   });
 });
+
+test('a junk X-Forwarded-For entry never becomes the client IP (#923)', () => {
+  const peer = '10.0.0.1';
+  const resolve = (xff, trust) =>
+    resolveClientIp(
+      { socket: { remoteAddress: peer }, headers: { 'x-forwarded-for': xff } },
+      trust,
+    );
+
+  // Hop count and proxy list both fall back to the peer.
+  assert.equal(resolve('not-an-ip', 1), peer);
+  assert.equal(resolve('not-an-ip', [peer]), peer);
+  // Entries left of the junk are client-written, so they are not believed.
+  assert.equal(resolve('203.0.113.9, unknown', 1), peer);
+  assert.equal(resolve('203.0.113.9, unknown', [peer]), peer);
+  // A valid chain to the right of the junk still resolves.
+  assert.equal(resolve('junk, 203.0.113.9', 1), '203.0.113.9');
+  assert.equal(resolve('junk, 203.0.113.9', [peer]), '203.0.113.9');
+});

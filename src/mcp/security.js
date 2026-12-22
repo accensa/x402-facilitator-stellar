@@ -1,8 +1,11 @@
 /**
- * Worker-thread sandbox for MCP tool execution (#417).
+ * Worker-thread execution wrapper for MCP tool handlers (#417, #915).
  *
- * Provides isolation for external tool calls to prevent runaway executions
- * and limit blast radius of malicious tool inputs.
+ * This is not a security sandbox: registered handlers run with Node.js globals,
+ * including `process.env`, and share the service's process privileges. The
+ * The wrapper restricts execution to named handlers and enforces time, heap,
+ * and result-size limits. Register trusted handlers only; this does not make
+ * untrusted handler code safe to execute.
  */
 import { Worker, isMainThread } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';

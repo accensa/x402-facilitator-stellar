@@ -52,6 +52,18 @@ function hasNonEmptyClaim(value) {
   return false;
 }
 
+/**
+ * Thrown when a verified token lacks a scope the verifier requires. Callers
+ * branch on the class; the message is for logs only (#911).
+ */
+export class MissingScopeError extends Error {
+  constructor(missingScope, requiredScopes) {
+    super(`missing_required_scope: ${missingScope}`);
+    this.name = 'MissingScopeError';
+    this.requiredScopes = [...requiredScopes];
+  }
+}
+
 export function createJwtVerifier(jwksUri, options = {}) {
   const { issuer = null, audience = null, clockTolerance = 30, requiredScopes = [] } = options;
 
@@ -120,7 +132,7 @@ export function createJwtVerifier(jwksUri, options = {}) {
 
     for (const required of requiredScopes) {
       if (!scopes.includes(required)) {
-        throw new Error(`missing_required_scope: ${required}`);
+        throw new MissingScopeError(required, requiredScopes);
       }
     }
 
@@ -185,7 +197,7 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
           let reason = 'invalid_token';
           if (err.code === 'ERR_JWT_EXPIRED') {
             reason = 'token_expired';
-          } else if (err.message && err.message.startsWith('missing_required_scope')) {
+          } else if (err instanceof MissingScopeError) {
             reason = 'insufficient_scope';
           }
 
