@@ -426,3 +426,12 @@ describe('multi-region convergence', () => {
     await regionB.close();
   });
 });
+
+test('increment rejects a non-positive amount and leaves the count alone (#925)', async () => {
+  const store = new CrdtRateLimitStore({ region: 'test' });
+  assert.equal((await store.increment('b', 2, 100, 0)).count, 2);
+  for (const amount of [0, -1, NaN]) {
+    await assert.rejects(store.increment('b', amount, 100, 0), RangeError);
+  }
+  assert.equal((await store.increment('b', 1, 100, 0)).count, 3);
+});

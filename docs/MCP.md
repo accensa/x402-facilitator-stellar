@@ -148,6 +148,17 @@ end up in an outbound request to the facilitator, so the scheme is checked
 before any request is made. Query parameters in a search URI are passed as
 values, never concatenated, so a URI cannot smuggle an extra parameter.
 
+### Tool handler execution boundary
+
+The worker-thread wrapper in `src/mcp/security.js` is a resource and timeout
+control, not a security sandbox. It runs only named handlers from the registry
+and does not evaluate tool arguments as code, but handlers retain Node.js
+globals, including `process.env`, filesystem and network APIs, with the
+service's process privileges. Worker threads share the process; the heap limits
+and timeout do not restrict those capabilities or protect facilitator secrets
+from an unsafe handler. Treat registered handlers as trusted code and validate
+untrusted arguments before using them. Do not register untrusted handler code.
+
 ## Error Contract
 
 The MCP server follows the MCP spec's two-tier error handling, and the three
