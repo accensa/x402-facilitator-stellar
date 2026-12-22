@@ -27,6 +27,10 @@ pinned.
 
 ### Fixed
 
+- Process error handlers (`createProcessErrorHandlers`) now return a thenable from an
+  async injected `exit`, so an async exit can be awaited instead of having its promise
+  dropped, while synchronous exits and the single-event guard behave as before (#921).
+
 - Broadcast detection in `src/rpc-retry.js` now parses the JSON body and requires the top-level `method` to be exactly `sendTransaction`. A non-broadcast method whose params contain the word, or malformed JSON, is no longer treated as a broadcast and no longer bypasses the circuit breaker or marks the request as submitted. Batch arrays have no top-level `method` and are not classified as broadcasts (#922).
 
 - The Vault client now treats HTTP 401 as well as 403 as an expired or denied AppRole token, so a credential read that receives 401 re-authenticates once and retries. Other statuses, including 404 and 5xx, still propagate without an extra login (#920).
