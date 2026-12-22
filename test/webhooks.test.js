@@ -1003,8 +1003,12 @@ describe('exponential backoff schedule', () => {
   });
 
   test('backoffMsForAttempt rejects an attempt below 1 (#926)', () => {
-    for (const attempt of [0, -1, 1.5]) {
-      assert.throws(() => backoffMsForAttempt(attempt, MIN), RangeError, `attempt ${attempt}`);
+    for (const attempt of [0, -1, 1.5, Symbol()]) {
+      assert.throws(
+        () => backoffMsForAttempt(attempt, MIN),
+        RangeError,
+        `attempt ${String(attempt)}`,
+      );
     }
   });
 
