@@ -27,6 +27,8 @@ pinned.
 
 ### Fixed
 
+- A verified JWT's subject (`sub`, or `azp` when `sub` is absent) is no longer uppercased before it becomes `req.keyId` (#912). Two subjects differing only in case now have separate rate-limit buckets, usage reports and audit actors, and a subject retains the spelling a downstream system knows. API-key ids are still uppercased as issued.
+
 - An empty `req.ip` is now rejected with `client_address_unresolved` instead of being attributed to the socket peer (#943).
 - A retired signer generation is kept for the whole grace window, boundary included (#944).
 - A readiness probe that was in flight during `invalidate()` no longer re-caches its snapshot (#945).
