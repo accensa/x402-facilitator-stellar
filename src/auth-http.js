@@ -201,24 +201,16 @@ export function createAuthMiddlewareWithJwt({ config, audit }) {
             reason = 'insufficient_scope';
           }
 
+          // Do not fall back to the API-key check after a JWT verification
+          // failure: the same token already failed signature/issuer/audience/
+          // scope checks, and retrying it as a key would replace the JWT
+          // refusal reason in both the response and the audit trail (#908).
           const failure = {
             isValid: false,
             invalidReason: reason,
             invalidMessage: 'unauthorized',
             reason,
           };
-          if (apiKeys.length > 0) {
-            const keyResult = verifyApiKey(authHeader, apiKeys);
-            if (keyResult.valid) {
-              const keyId = keyResult.keyId;
-              if (req.span) req.span.keyId = keyId;
-              req.keyId = keyId.toUpperCase();
-              annotateSpan({ 'tenant.id': req.keyId });
-              return;
-            }
-            failure.invalidReason = keyResult.reason;
-            failure.reason = keyResult.reason;
-          }
           audit('auth_failure', { actor: `ip:${req.ip}`, reason: failure.reason });
           reply.header?.('WWW-Authenticate', 'Bearer');
           return reply.code(401).send(failure);

@@ -15,6 +15,8 @@ pinned.
 
 ### Security
 
+- A Bearer token that fails JWT verification is now refused with `401` and its JWT failure reason is kept in the audit record; it is no longer retried as an API key, so a key list that accepts a token-shaped value cannot authenticate a rejected token (#908).
+
 - A source inside `RATE_LIMIT_ALLOWLIST` now bypasses only the request buckets on `/settle`, not the daily sponsored-fee ceiling. The allowlist is a trusted-source exemption from request rate limits; the fee ceiling is a spend control, so an allowlisted caller is refused with `fee_ceiling_exceeded` once the 24-hour stroop budget is spent (the bypass is still audited as `rate_limit_bypass`).
 
 - The MCP worker wrapper is documented as a timeout/heap limit, not a security sandbox: registered
@@ -33,6 +35,10 @@ pinned.
 - `deliverWebhook` now returns `errorCode` on a failed delivery, so a caller can tell a transport failure from a 5xx: the last attempt's error code (`ECONNREFUSED`, `UND_ERR_SOCKET`, read from the error or its `cause`), the sentinel `transport_error` (exported as `TRANSPORT_ERROR_CODE`) when the thrown error has no code, and `null` when the last attempt was answered with a 5xx, which `status` still reports. `delivered`, `status` and the retry count are unchanged. The `publish` error and the Kafka dead-letter record name the code after `transport error` when there is one, for example `(last status transport error (ECONNREFUSED))` (#937).
 - The CRDT rate-limit store merges a remote count into a live local window when the two `reset_at` values are within `resetSkewToleranceSec` (default 2 seconds) instead of only on an exact match, so two regions whose clocks differ by a second no longer ignore each other's counts. A window further apart is still never merged, and the shortest limiter window (60 seconds) is far outside the tolerance. The new constructor option rejects anything but a non-negative integer, and `0` restores exact matching (#936).
 - `requestSignatures` in the multi-signer engine collects co-signer replies with `Promise.allSettled` instead of `Promise.all`, so an endpoint that throws past its own `try`/`catch` becomes that endpoint's `{ ok: false, error }` result instead of rejecting the whole call and discarding the other endpoints' results. A fetch that rejects with a non-`Error` value (`undefined`, `null`, a string) is now reported with a message instead of rejecting the call. The per-endpoint result shape and the threshold logic are unchanged (#935).
+
+- `executeInSandbox` now rejects with an `McpInputError` when a worker exits with code 0 without posting a result, instead of leaving the tool promise pending forever (#906). A message still settles the promise first, and a normal result still resolves.
+- `createSandboxedTool` refuses a function, closure or bound method at wrap time with an `McpInputError` that names the reason: its captured scope and `this` binding cannot cross into the worker. Only a non-empty handler name exported by the registry is supported (#907).
+- A new idempotent `shutdownTracing()` export awaits `sdk.shutdown()` so the OTLP exporter flushes the last spans on a graceful stop. The server awaits it after the request drain, and the wait is bounded by the OTLP exporter timeout; disabled tracing resolves immediately (#909).
 
 - `GET /readyz` now reports `rpc_reachable.ok: false` with the configuration message `network <id> has no RPC URL configured` for a configured network without an RPC URL, instead of passing `undefined` to `fetch` and surfacing a raw `TypeError`. No RPC call is made for that network; the testnet package default is unchanged.
 
