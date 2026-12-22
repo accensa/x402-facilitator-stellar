@@ -93,7 +93,7 @@ test('starts a single idempotent SDK, emits and exports spans', async () => {
     headers: { authorization: `Bearer ${secret}` },
     url: '/verify',
   };
-  await withRequestSpan('HTTP POST /verify', authedReq, async span => {
+  await withRequestSpan('HTTP POST /verify', authedReq, { statusCode: 200 }, async span => {
     assert.equal(span.attributes['tenant.id'], 'open', 'span starts before auth');
     await authed.requireApiKey(authedReq, reply);
     assert.equal(span.attributes['tenant.id'], 'ADMIN', 'span carries the authenticated key id');
@@ -101,7 +101,7 @@ test('starts a single idempotent SDK, emits and exports spans', async () => {
 
   const openReq = { method: 'POST', headers: {}, url: '/verify' };
   const open = createAuthMiddlewareWithJwt({ config: { apiKeys: [] }, audit: () => {} });
-  await withRequestSpan('HTTP POST /verify', openReq, async span => {
+  await withRequestSpan('HTTP POST /verify', openReq, { statusCode: 200 }, async span => {
     await open.requireApiKey(openReq, reply);
     assert.equal(span.attributes['tenant.id'], 'open', 'open mode stays open');
   });
@@ -109,6 +109,7 @@ test('starts a single idempotent SDK, emits and exports spans', async () => {
   await withRequestSpan(
     'HTTP GET /missing',
     { method: 'GET', headers: {}, url: '/missing/unique-path?query=value' },
+    { statusCode: 404 },
     async span => {
       assert.equal(span.attributes['http.route'], '<unmatched>');
     },
@@ -121,6 +122,7 @@ test('starts a single idempotent SDK, emits and exports spans', async () => {
       url: '/users/42',
       routeOptions: { url: '/users/:id' },
     },
+    { statusCode: 200 },
     async span => {
       assert.equal(span.attributes['http.route'], '/users/:id');
     },

@@ -139,10 +139,11 @@ export function annotateSpan(attrs) {
  * @template T
  * @param {string} name
  * @param {import('fastify').FastifyRequest} req
+ * @param {import('fastify').FastifyReply} reply
  * @param {(span: import('@opentelemetry/api').Span) => Promise<T>} fn
  * @returns {Promise<T>}
  */
-export async function withRequestSpan(name, req, fn) {
+export async function withRequestSpan(name, req, reply, fn) {
   const parentCtx = propagation.extract(context.active(), req.headers);
   return tracer.startActiveSpan(
     name,
@@ -155,16 +156,40 @@ export async function withRequestSpan(name, req, fn) {
     },
     parentCtx,
     async span => {
+      let thrown;
+      let didThrow = false;
+      let ended = false;
+      const endSpan = () => {
+        if (ended) return;
+        ended = true;
+        reply.raw?.off?.('finish', endSpan);
+        reply.raw?.off?.('close', endSpan);
+
+        const statusCode = reply.statusCode;
+        if (typeof statusCode === 'number') {
+          span.setAttribute('http.status_code', statusCode);
+          if (statusCode >= 500 || (didThrow && statusCode < 400)) {
+            span.setStatus({
+              code: SpanStatusCode.ERROR,
+              ...(didThrow
+                ? { message: thrown instanceof Error ? thrown.message : String(thrown) }
+                : {}),
+            });
+          }
+        }
+        span.end();
+      };
+
+      reply.raw?.once?.('finish', endSpan);
+      reply.raw?.once?.('close', endSpan);
       try {
         return await fn(span);
       } catch (err) {
-        span.setStatus({
-          code: SpanStatusCode.ERROR,
-          message: err instanceof Error ? err.message : String(err),
-        });
+        didThrow = true;
+        thrown = err;
         throw err;
       } finally {
-        span.end();
+        if (!reply.raw?.once) endSpan();
       }
     },
   );
