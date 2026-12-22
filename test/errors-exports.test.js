@@ -70,6 +70,40 @@ test('UnauthorizedError pins invalid_api_key and its class name', () => {
   assert.ok(err instanceof FacilitatorError);
 });
 
+test('UnauthorizedError carries each authentication reason, defaulting to invalid_api_key', () => {
+  const missing = new UnauthorizedError('missing header', null, null, 'missing_auth_header');
+  const malformed = new UnauthorizedError('malformed header', {
+    code: 'malformed_auth_header',
+  });
+  const invalid = new UnauthorizedError('bad key');
+
+  assert.equal(missing.code, 'missing_auth_header');
+  assert.equal(malformed.code, 'malformed_auth_header');
+  assert.equal(invalid.code, 'invalid_api_key');
+  assert.equal(errors.unauthorizedError('missing').code, 'invalid_api_key');
+  assert.equal(
+    errors.unauthorizedError('missing', null, 'missing_auth_header').code,
+    'missing_auth_header',
+  );
+});
+
+test('UnauthorizedError keeps the legacy context argument and accepts an options bag', () => {
+  const legacy = new UnauthorizedError('bad key', { field: 'authorization' });
+  assert.equal(legacy.code, 'invalid_api_key');
+  assert.deepEqual(legacy.context, { field: 'authorization' });
+
+  const options = new UnauthorizedError('malformed header', {
+    code: 'malformed_auth_header',
+    context: { field: 'authorization' },
+  });
+  assert.equal(options.code, 'malformed_auth_header');
+  assert.deepEqual(options.context, { field: 'authorization' });
+
+  const shorthand = new UnauthorizedError('missing header', 'missing_auth_header');
+  assert.equal(shorthand.code, 'missing_auth_header');
+  assert.equal(shorthand.context, null);
+});
+
 test('RateLimitError pins rate_limited and its class name', () => {
   const err = new RateLimitError('slow down');
 

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { clearInterval, setInterval, setTimeout } from 'node:timers';
 import { StrKey } from '@stellar/stellar-sdk';
 import { createEd25519Signer } from '@x402/stellar';
+import { signerMetrics } from './metrics.js';
 
 function keyId(secret) {
   return crypto.createHash('sha256').update(secret).digest('hex').slice(0, 16);
@@ -68,12 +69,13 @@ export class KeyManager {
       ]),
     );
     this.generations.set(generation, { generation, entries, retiredAt: null });
+    signerMetrics.recordInstalled(this.network, entries.size);
     for (const state of this.generations.values()) {
       if (state.generation !== generation && !state.retiredAt) {
         state.retiredAt = Date.now();
         setTimeout(() => {
           this._purgeRetired();
-        }, this.retirementGraceMs).unref?.();
+        }, this.retirementGraceMs + 1).unref?.(); // the purge needs the window to be over
       }
     }
     this._purgeRetired();
@@ -84,10 +86,11 @@ export class KeyManager {
     for (const [generation, state] of this.generations) {
       if (
         generation !== this.currentGeneration &&
-        state.retiredAt + this.retirementGraceMs <= Date.now() &&
+        state.retiredAt + this.retirementGraceMs < Date.now() &&
         [...state.entries.values()].every(entry => entry.leases === 0)
       ) {
         this.generations.delete(generation);
+        signerMetrics.recordPurged(this.network, state.entries.size);
       }
     }
   }

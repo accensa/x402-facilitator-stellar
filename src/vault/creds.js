@@ -47,9 +47,11 @@ export function createDatabaseCredentialManager({
     }
   };
 
-  /** How long before expiry a refresh is triggered (0 = never for static roles). */
+  /** How long before expiry a refresh is triggered (0 = never for static roles and leases of 2s or less). */
   const refreshWindowMs = creds =>
-    creds.leaseDurationMs > 0 ? Math.max(2_000, Math.min(creds.leaseDurationMs * 0.3, 60_000)) : 0;
+    creds.leaseDurationMs <= 2_000
+      ? 0
+      : Math.max(2_000, Math.min(creds.leaseDurationMs * 0.3, 60_000));
 
   async function fetchOnce() {
     const fresh = await fetchCredentials();
