@@ -17,7 +17,7 @@ import { McpServer } from './mcp/index.js';
 import { buildFacilitator } from './facilitator.js';
 import { createApp } from './app.js';
 import { createRequestLog } from './log.js';
-import { parseLogLevel } from './log.js';
+import { parseLogLevel, parseLogLevelReport } from './log.js';
 import { createMetrics } from './metrics.js';
 import {
   rateLimitError,
@@ -34,7 +34,7 @@ import {
 export { createRequestLog };
 
 /** Re-export the canonical log level parser. */
-export { parseLogLevel };
+export { parseLogLevel, parseLogLevelReport };
 
 /**
  * Named errors surface consumers import from the barrel.

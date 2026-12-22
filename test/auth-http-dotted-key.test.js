@@ -92,7 +92,9 @@ describe('JWT Bearer dispatch with a dotted configured key (#658)', () => {
       const res = await app.get('/usage', { authorization: `Bearer ${token}` });
       assert.equal(res.status, 200);
       const usage = await res.json();
-      assert.equal(usage.keyId, 'ADMIN');
+      // The JWT subject is opaque and case-sensitive; unlike an API-key id,
+      // it is not normalised (#912).
+      assert.equal(usage.keyId, 'admin');
     } finally {
       await app.close();
       await new Promise(resolve => server.close(() => resolve()));

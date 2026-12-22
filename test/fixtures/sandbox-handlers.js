@@ -19,4 +19,5 @@ export const handlers = {
   exitSilently: () => {
     process.exit(0);
   },
+  readEnvironment: async params => ({ value: process.env[params.name] }),
 };
