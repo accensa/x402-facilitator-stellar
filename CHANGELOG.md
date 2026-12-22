@@ -27,6 +27,11 @@ pinned.
 
 ### Fixed
 
+- `backoffMsForAttempt` now throws a `RangeError` for attempt 0 or any other non-positive-integer attempt instead of returning `NaN` (#926).
+- The CRDT rate-limit store now rejects a zero, negative or non-finite increment amount with a `RangeError` (#925).
+- Multi-signer `addSignature` now refuses a second, different signature from the same signer instead of silently replacing the first; repeating the same signature is still accepted. A late co-signer reply for an expired envelope is no longer recorded on a new envelope that reuses its id (#924).
+- `X-Forwarded-For` entries that are not IP addresses, and everything left of them, are now ignored, so junk can no longer become `req.ip` or a rate-limit key (#923).
+
 - `redact()` now trims key names before the sensitive-name check, so a headers object
   carrying `'authorization '` (trailing whitespace) is redacted instead of logged verbatim (#951).
 - Invalid `LOG_LEVEL` values are now surfaced via `parseLogLevelReport()` and a startup warning
