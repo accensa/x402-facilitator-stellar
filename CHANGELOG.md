@@ -27,6 +27,8 @@ pinned.
 
 ### Fixed
 
+- `UnauthorizedError` now accepts an explicit failure code (`missing_auth_header`, `malformed_auth_header`, or `invalid_api_key`, the default) instead of always hardcoding `invalid_api_key`. Existing `(message, context, cause)` call sites still work, so callers constructing the public error class can carry the same reason the HTTP layer reports.
+
 - Process error handlers (`createProcessErrorHandlers`) now return a thenable from an
   async injected `exit`, so an async exit can be awaited instead of having its promise
   dropped, while synchronous exits and the single-event guard behave as before (#921).
