@@ -133,8 +133,31 @@ describe('readiness checker', () => {
     const signer = poorReport.networks['stellar:testnet'].checks.signer_funded;
     assert.equal(signer.ok, false);
     // Multi-signer: individual signer results are in signer.signers[]
-    assert.equal(signer.signers[0].balance_stroops, 500);
+    assert.equal(signer.signers[0].balance_stroops, '500');
     assert.match(signer.error, /below floor 1000000/);
+  });
+
+  test('large signer balances compare and report exact stroops', async () => {
+    const config = configWith([['stellar:testnet', 'http://rpc.test']]);
+    const exactBalance = 9_007_199_254_740_993n;
+    const exact = await createReadinessChecker(config, {
+      rpcCall: rpcStub({ balance: exactBalance }),
+      cacheTtlMs: 0,
+      minBalanceStroops: exactBalance,
+    }).check();
+    const exactSigner = exact.networks['stellar:testnet'].checks.signer_funded;
+    assert.equal(exactSigner.ok, true);
+    assert.equal(exactSigner.balance_stroops, exactBalance.toString());
+
+    const belowFloor = await createReadinessChecker(config, {
+      rpcCall: rpcStub({ balance: exactBalance }),
+      cacheTtlMs: 0,
+      minBalanceStroops: exactBalance + 1n,
+    }).check();
+    const underfunded = belowFloor.networks['stellar:testnet'].checks.signer_funded;
+    assert.equal(underfunded.ok, false);
+    assert.equal(underfunded.signers[0].balance_stroops, exactBalance.toString());
+    assert.match(underfunded.error, /balance 9007199254740993 is below floor 9007199254740994/);
   });
 
   // The rule for `ok` (#897): ready when at least one configured network can

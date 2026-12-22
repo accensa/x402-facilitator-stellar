@@ -25,6 +25,9 @@ pinned.
 
 ### Fixed
 
+- Readiness now compares signer balances and funding floors as `BigInt`, and
+  reports `balance_stroops` as an exact decimal string instead of a potentially
+  rounded number (#887).
 - CORS preflights now allow `Idempotency-Key`, so browser clients can use the
   documented `/settle` retry key without the preflight blocking the request (#888).
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
