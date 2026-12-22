@@ -101,11 +101,19 @@ function hostOf(input) {
 /**
  * Reads whether a request carries a sendTransaction — the one call that must
  * not be aborted mid-flight or fast-failed while its broadcast may be live.
+ *
+ * Only the parsed top-level `method` counts. Batch requests are an unresolved
+ * edge case: JSON arrays have no top-level `method`, so they return false.
  */
 function isSendTransaction(input, init) {
   const body = init?.body ?? (typeof input !== 'string' ? input?.body : undefined);
   if (typeof body !== 'string') return false;
-  return body.includes('"sendTransaction"');
+  try {
+    const parsed = JSON.parse(body);
+    return parsed?.method === 'sendTransaction';
+  } catch {
+    return false;
+  }
 }
 
 /**
