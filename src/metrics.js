@@ -122,6 +122,7 @@ class Gauge {
     this.help = help;
     this.labelNames = labelNames;
     this.series = new Map();
+    this.underflowWarned = false;
   }
 
   set(labels = {}, value) {
@@ -138,7 +139,12 @@ class Gauge {
   dec(labels = {}, value = 1) {
     const key = labelKey(labels);
     const current = this.series.get(key)?.value ?? 0;
-    this.set(labels, Math.max(0, current - value));
+    const next = current - value;
+    if (next < 0 && !this.underflowWarned) {
+      console.warn(`[metrics] Gauge "${this.name}" decremented below zero`);
+      this.underflowWarned = true;
+    }
+    this.set(labels, next);
   }
 
   render() {
@@ -292,6 +298,8 @@ class SignerMetrics {
     this.selectedTotal = new Map();
     /** @type {Map<string, {network: string, signer: string, count: number}>} */
     this.inflight = new Map();
+    /** @type {Map<string, number>} live signer entries per network */
+    this.activeSigners = new Map();
   }
 
   /** Stable composite key that avoids collision with ':' inside network names. */
@@ -309,6 +317,27 @@ class SignerMetrics {
     const entry = this.selectedTotal.get(key) ?? { network, signer, count: 0 };
     entry.count += 1;
     this.selectedTotal.set(key, entry);
+  }
+
+  /**
+   * Record signer entries installed for a network.
+   * @param {string} network
+   * @param {number} [count=1]
+   */
+  recordInstalled(network, count = 1) {
+    if (count <= 0) return;
+    this.activeSigners.set(network, (this.activeSigners.get(network) ?? 0) + count);
+  }
+
+  /**
+   * Record signer entries removed when a retired generation is purged.
+   * @param {string} network
+   * @param {number} [count=1]
+   */
+  recordPurged(network, count = 1) {
+    if (count <= 0) return;
+    const current = this.activeSigners.get(network) ?? 0;
+    this.activeSigners.set(network, Math.max(0, current - count));
   }
 
   /**
@@ -357,6 +386,14 @@ class SignerMetrics {
       lines.push(
         `x402_signer_selected_total{network="${escapeLabelValue(network)}",signer="${escapeLabelValue(signer)}"} ${count}`,
       );
+    }
+
+    lines.push(
+      '# HELP x402_signer_active Live signer entries installed by network and not yet purged.',
+      '# TYPE x402_signer_active gauge',
+    );
+    for (const [network, count] of this.activeSigners) {
+      lines.push(`x402_signer_active{network="${escapeLabelValue(network)}"} ${count}`);
     }
 
     return lines.join('\n') + '\n';
