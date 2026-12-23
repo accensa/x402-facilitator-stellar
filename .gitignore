@@ -6,3 +6,6 @@ node_modules/
 monitoring/out/
 monitoring/config.json
 bench-results/
+
+# Pull request text drafted locally
+pr_body.md

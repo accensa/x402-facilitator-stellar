@@ -157,34 +157,58 @@ function sortExpositionByMetricName(text) {
  */
 export function createDbHealthCheck(databaseUrl) {
   return async () => {
+    let pool;
     try {
       const { default: pg } = await import('pg');
-      const pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
+      pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
       await pool.query('SELECT 1');
-      await pool.end();
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err.message };
+    } finally {
+      // Also on failure: a pool left open per failed probe would leak one
+      // connection slot for every readiness poll while the database struggles.
+      await pool?.end().catch(() => {});
     }
   };
 }
 
+/** Upper bound on each Redis step of a readiness probe, in milliseconds. */
+const REDIS_HEALTH_TIMEOUT_MS = 2_000;
+
 /**
  * Creates a Redis health check function.
+ *
+ * Each probe opens its own short-lived connection and gives up after the first
+ * failed attempt, so an unreachable Redis is reported instead of retried.
  * @param {string} redisUrl - Redis connection URL
  * @returns {Function} async () => { ok: boolean, error?: string }
  */
 export function createRedisHealthCheck(redisUrl) {
   return async () => {
+    let client;
+    let connectionError;
     try {
-      const { default: createClient } = await import('redis');
-      const client = createClient({ url: redisUrl });
+      const { default: Redis } = await import('ioredis');
+      client = new Redis(redisUrl, {
+        lazyConnect: true,
+        connectTimeout: REDIS_HEALTH_TIMEOUT_MS,
+        commandTimeout: REDIS_HEALTH_TIMEOUT_MS,
+        maxRetriesPerRequest: 0,
+        retryStrategy: () => null,
+      });
+      // connect() rejects with a generic "Connection is closed."; the reason
+      // (ECONNREFUSED, WRONGPASS, ...) only arrives on the error event.
+      client.on('error', err => {
+        connectionError = err;
+      });
       await client.connect();
       await client.ping();
-      await client.disconnect();
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err.message };
+      return { ok: false, error: (connectionError ?? err).message };
+    } finally {
+      client?.disconnect();
     }
   };
 }
@@ -195,17 +219,7 @@ export function createRedisHealthCheck(redisUrl) {
  * @returns {Function} async () => { ok: boolean, error?: string }
  */
 export function createRateLimiterHealthCheck(databaseUrl) {
-  return async () => {
-    try {
-      const { default: pg } = await import('pg');
-      const pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
-      await pool.query('SELECT 1');
-      await pool.end();
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err.message };
-    }
-  };
+  return createDbHealthCheck(databaseUrl);
 }
 
 /**
