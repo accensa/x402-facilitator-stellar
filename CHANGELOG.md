@@ -15,6 +15,12 @@ pinned.
 
 ### Security
 
+- A Bearer token that fails JWT verification is now refused with `401` and its JWT failure reason is kept in the audit record; it is no longer retried as an API key, so a key list that accepts a token-shaped value cannot authenticate a rejected token (#908).
+
+- A source inside `RATE_LIMIT_ALLOWLIST` now bypasses only the request buckets on `/settle`, not the daily sponsored-fee ceiling. The allowlist is a trusted-source exemption from request rate limits; the fee ceiling is a spend control, so an allowlisted caller is refused with `fee_ceiling_exceeded` once the 24-hour stroop budget is spent (the bypass is still audited as `rate_limit_bypass`).
+
+- The MCP worker wrapper is documented as a timeout/heap limit, not a security sandbox: registered
+  handlers retain `process.env` and Node.js capabilities, so only trusted handler code should be used (#915).
 - `createJwtVerifier` and `createAuthMiddlewareWithJwt` now require non-empty `issuer` and `audience`
   claims and refuse to start a JWT verifier without them, preventing tokens minted for another issuer
   or audience at the same JWKS from authenticating against payment routes (#914).
@@ -25,6 +31,70 @@ pinned.
 
 ### Fixed
 
+- `GET /readyz` now reports the lowest signer balance as `networks.<network>.checks.signer_funded.balance_stroops`, across every pool signer and the optional fee-bump account, instead of the first signer's balance. The `signers` array still carries each account's own balance, so the summary names the account closest to the funding floor.
+
+- `pruneExpired` in the in-memory catalog decides which entries are expired from a snapshot and then removes each one only if the same entry still sits at its key, decrementing its payTo count only when it was actually removed. A listing re-created at that key between the decision and the removal (a settlement promoting it, or a delete and re-upsert) is no longer deleted along with its quota, the per-payTo count always matches the listings that exist, and a reader holding a pruned entry keeps a complete object. Nothing is awaited inside the sweep, so it never blocks the payment path (#938).
+- `deliverWebhook` now returns `errorCode` on a failed delivery, so a caller can tell a transport failure from a 5xx: the last attempt's error code (`ECONNREFUSED`, `UND_ERR_SOCKET`, read from the error or its `cause`), the sentinel `transport_error` (exported as `TRANSPORT_ERROR_CODE`) when the thrown error has no code, and `null` when the last attempt was answered with a 5xx, which `status` still reports. `delivered`, `status` and the retry count are unchanged. The `publish` error and the Kafka dead-letter record name the code after `transport error` when there is one, for example `(last status transport error (ECONNREFUSED))` (#937).
+- The CRDT rate-limit store merges a remote count into a live local window when the two `reset_at` values are within `resetSkewToleranceSec` (default 2 seconds) instead of only on an exact match, so two regions whose clocks differ by a second no longer ignore each other's counts. A window further apart is still never merged, and the shortest limiter window (60 seconds) is far outside the tolerance. The new constructor option rejects anything but a non-negative integer, and `0` restores exact matching (#936).
+- `requestSignatures` in the multi-signer engine collects co-signer replies with `Promise.allSettled` instead of `Promise.all`, so an endpoint that throws past its own `try`/`catch` becomes that endpoint's `{ ok: false, error }` result instead of rejecting the whole call and discarding the other endpoints' results. A fetch that rejects with a non-`Error` value (`undefined`, `null`, a string) is now reported with a message instead of rejecting the call. The per-endpoint result shape and the threshold logic are unchanged (#935).
+
+- `executeInSandbox` now rejects with an `McpInputError` when a worker exits with code 0 without posting a result, instead of leaving the tool promise pending forever (#906). A message still settles the promise first, and a normal result still resolves.
+- `createSandboxedTool` refuses a function, closure or bound method at wrap time with an `McpInputError` that names the reason: its captured scope and `this` binding cannot cross into the worker. Only a non-empty handler name exported by the registry is supported (#907).
+- A new idempotent `shutdownTracing()` export awaits `sdk.shutdown()` so the OTLP exporter flushes the last spans on a graceful stop. The server awaits it after the request drain, and the wait is bounded by the OTLP exporter timeout; disabled tracing resolves immediately (#909).
+
+- `GET /readyz` now reports `rpc_reachable.ok: false` with the configuration message `network <id> has no RPC URL configured` for a configured network without an RPC URL, instead of passing `undefined` to `fetch` and surfacing a raw `TypeError`. No RPC call is made for that network; the testnet package default is unchanged.
+
+- `UnauthorizedError` now accepts an explicit failure code (`missing_auth_header`, `malformed_auth_header`, or `invalid_api_key`, the default) instead of always hardcoding `invalid_api_key`. Existing `(message, context, cause)` call sites still work, so callers constructing the public error class can carry the same reason the HTTP layer reports.
+
+- Process error handlers (`createProcessErrorHandlers`) now return a thenable from an
+  async injected `exit`, so an async exit can be awaited instead of having its promise
+  dropped, while synchronous exits and the single-event guard behave as before (#921).
+
+- Broadcast detection in `src/rpc-retry.js` now parses the JSON body and requires the top-level `method` to be exactly `sendTransaction`. A non-broadcast method whose params contain the word, or malformed JSON, is no longer treated as a broadcast and no longer bypasses the circuit breaker or marks the request as submitted. Batch arrays have no top-level `method` and are not classified as broadcasts (#922).
+
+- The Vault client now treats HTTP 401 as well as 403 as an expired or denied AppRole token, so a credential read that receives 401 re-authenticates once and retries. Other statuses, including 404 and 5xx, still propagate without an extra login (#920).
+
+- A verified JWT's subject (`sub`, or `azp` when `sub` is absent) is no longer uppercased before it becomes `req.keyId` (#912). Two subjects differing only in case now have separate rate-limit buckets, usage reports and audit actors, and a subject retains the spelling a downstream system knows. API-key ids are still uppercased as issued.
+
+- An empty `req.ip` is now rejected with `client_address_unresolved` instead of being attributed to the socket peer (#943).
+- A retired signer generation is kept for the whole grace window, boundary included (#944).
+- A readiness probe that was in flight during `invalidate()` no longer re-caches its snapshot (#945).
+
+- A JWT that lacks a required scope is now signalled with a typed `MissingScopeError`, and the auth hook branches on the class instead of on the start of the error message. An unrelated error whose message began with `missing_required_scope` was reported as `insufficient_scope`; it is now `invalid_token`. The response for a missing scope is unchanged (#911).
+
+- `backoffMsForAttempt` now throws a `RangeError` for attempt 0 or any other non-positive-integer attempt instead of returning `NaN` (#926).
+- The CRDT rate-limit store now rejects a zero, negative or non-finite increment amount with a `RangeError` (#925).
+- Multi-signer `addSignature` now refuses a second, different signature from the same signer instead of silently replacing the first; repeating the same signature is still accepted. A late co-signer reply for an expired envelope is no longer recorded on a new envelope that reuses its id (#924).
+- `X-Forwarded-For` entries that are not IP addresses, and everything left of them, are now ignored, so junk can no longer become `req.ip` or a rate-limit key (#923).
+
+- `redact()` now trims key names before the sensitive-name check, so a headers object
+  carrying `'authorization '` (trailing whitespace) is redacted instead of logged verbatim (#951).
+- Invalid `LOG_LEVEL` values are now surfaced via `parseLogLevelReport()` and a startup warning
+  while the `info` fallback remains unchanged. The warning redacts secret-shaped values, and an
+  inherited property name such as `constructor` or `__proto__` is treated as invalid (#952).
+- The signer gauge (`x402_signer_active`) now decrements when `KeyManager._purgeRetired` removes
+  a retired generation, so it tracks the live signer count instead of growing forever (#953).
+- Discovery registration bodies are validated with `validateDiscoveryBody`, so a valid body
+  without `paymentRequirements` is accepted while a missing `paymentPayload` still fails. A
+  payload-only body's `paymentPayload.network` is checked against the served networks and stored
+  on the catalog resource (#954).
+
+- Readiness now checks all networks, RPC health, and signer accounts concurrently;
+  the existing per-RPC timeout bounds the network-check phase regardless of the
+  configured network and signer counts (#886).
+- Readiness now compares signer balances and funding floors as `BigInt`, and
+  reports `balance_stroops` as an exact decimal string instead of a potentially
+  rounded number (#887).
+- CORS preflights now allow `Idempotency-Key`, so browser clients can use the
+  documented `/settle` retry key without the preflight blocking the request (#888).
+
+- Unmatched request spans now use the fixed `'<unmatched>'` value for
+  `http.route`, instead of indexing one span dimension per requested path
+  (#918).
+- Server request spans now record `http.status_code` when the response finishes
+  and mark 5xx responses as errors; 4xx responses remain non-error spans (#917).
+- Gauge decrements can now go negative, making an unmatched decrement visible;
+  each gauge logs its first underflow once (#916).
 - Harden the reason-code exports, outbox exhaustion/DLQ boundary, DLQ manual replay
   resolution failures, and projection-worker iteration caps (#955, #956, #957, #958).
 - The disk mTLS resolver (`createDiskMtlsResolver`) now rejects any ref containing `..` with `invalid_ref` at the boundary. Before, only a ref that held a path separator as well as `..` was refused, so a bare `..` or `a..b` reached the file read as a file name. The normaliser check inside the read stays as defence in depth (#927).

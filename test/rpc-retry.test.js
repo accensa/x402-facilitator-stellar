@@ -606,6 +606,51 @@ describe('request-input handling', () => {
     assert.equal(store.submitted, undefined);
   });
 
+  test('a different method with a sendTransaction param value is not protected', async () => {
+    const store = {};
+    let capturedInit;
+    globalThis.fetch = async (input, init) => {
+      capturedInit = init;
+      return new Response('ok');
+    };
+    installFast({ deadlineMs: 5000 });
+
+    await requestState.run(store, () =>
+      globalThis.fetch('http://rpc.invalid', {
+        method: 'POST',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'getHealth',
+          params: { label: 'sendTransaction' },
+        }),
+      }),
+    );
+
+    assert.ok(capturedInit?.signal, 'non-broadcast must keep its deadline signal');
+    assert.equal(store.submitted, undefined, 'param text must not mark the request submitted');
+  });
+
+  test('malformed JSON containing sendTransaction is not protected', async () => {
+    const store = {};
+    let capturedInit;
+    globalThis.fetch = async (input, init) => {
+      capturedInit = init;
+      return new Response('ok');
+    };
+    installFast({ deadlineMs: 5000 });
+
+    await requestState.run(store, () =>
+      globalThis.fetch('http://rpc.invalid', {
+        method: 'POST',
+        body: '{"jsonrpc":"2.0","method":"sendTransaction"',
+      }),
+    );
+
+    assert.ok(capturedInit?.signal, 'malformed JSON must keep the deadline signal');
+    assert.equal(store.submitted, undefined, 'malformed JSON must not mark the request submitted');
+  });
+
   test('a non-string body is never classified as sendTransaction', async () => {
     const store = {};
     globalThis.fetch = scriptedFetch(new Response('ok'));

@@ -29,6 +29,13 @@ function nowMs(now) {
   return typeof now === 'function' ? now() : Date.now();
 }
 
+/** A message for anything thrown, including a non-Error such as `undefined` or a string. */
+function errorMessage(reason) {
+  if (reason instanceof Error) return reason.message;
+  if (typeof reason?.message === 'string') return reason.message;
+  return String(reason);
+}
+
 /**
  * Builds a threshold multi-signer engine.
  *
@@ -189,8 +196,9 @@ export function createMultiSignerEngine({
   }
 
   /**
-   * Records one co-signature. Duplicate signers do not double-count toward
-   * the threshold; unknown signers are refused when an allow-list is set.
+   * Records one co-signature. Repeating a signer's signature is a no-op, and a
+   * different one from the same signer is refused rather than replacing it;
+   * unknown signers are refused when an allow-list is set.
    */
   function addSignature(envelopeId, { signer, signature }) {
     const envelope = lookupEnvelope(envelopeId);
@@ -200,6 +208,10 @@ export function createMultiSignerEngine({
       throw new Error('signature requires a signature payload');
     if (envelope.requiredSigners && !envelope.requiredSigners.includes(signer)) {
       throw new Error(`signer "${signer}" is not an authorized co-signer for "${envelopeId}"`);
+    }
+    const recorded = envelope.signatures.get(signer);
+    if (recorded !== undefined && recorded !== signature) {
+      throw new Error(`signer "${signer}" already signed "${envelopeId}" with another signature`);
     }
     envelope.signatures.set(signer, signature);
     if (envelope.signatures.size >= envelope.threshold) envelope.status = 'complete';
@@ -234,39 +246,50 @@ export function createMultiSignerEngine({
     assertLive(envelope);
     if (!fetchImpl) throw new Error('no fetch implementation available for co-signer requests');
 
-    const results = await Promise.all(
-      endpoints.map(async endpoint => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
-        try {
-          const res = await fetchImpl(endpoint, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              envelopeId,
-              transactionXdr: envelope.transactionXdr,
-            }),
-            signal: controller.signal,
-            ...(tlsAgent ? { dispatcher: tlsAgent, agent: tlsAgent } : {}),
-          });
-          if (!res.ok) return { endpoint, ok: false, error: `co-signer HTTP ${res.status}` };
-          const body = await res.json();
-          if (!body?.signer || !body?.signature) {
-            return { endpoint, ok: false, error: 'co-signer reply missing signer/signature' };
-          }
-          const updated = addSignature(envelopeId, {
-            signer: body.signer,
-            signature: body.signature,
-          });
-          return { endpoint, ok: true, signer: body.signer, collected: updated.collected };
-        } catch (err) {
-          return { endpoint, ok: false, error: err.message };
-        } finally {
-          clearTimeout(timer);
+    async function requestOne(endpoint) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
+      try {
+        const res = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            envelopeId,
+            transactionXdr: envelope.transactionXdr,
+          }),
+          signal: controller.signal,
+          ...(tlsAgent ? { dispatcher: tlsAgent, agent: tlsAgent } : {}),
+        });
+        if (!res.ok) return { endpoint, ok: false, error: `co-signer HTTP ${res.status}` };
+        const body = await res.json();
+        if (!body?.signer || !body?.signature) {
+          return { endpoint, ok: false, error: 'co-signer reply missing signer/signature' };
         }
-      }),
+        // The id may have expired and been reused while this request was in flight.
+        if (lookupEnvelope(envelopeId) !== envelope) {
+          throw new Error(`multi-signer envelope "${envelopeId}" was replaced`);
+        }
+        const updated = addSignature(envelopeId, {
+          signer: body.signer,
+          signature: body.signature,
+        });
+        return { endpoint, ok: true, signer: body.signer, collected: updated.collected };
+      } catch (err) {
+        return { endpoint, ok: false, error: errorMessage(err) };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // allSettled, not all (#935): an endpoint whose handling throws past its own
+    // try/catch becomes that endpoint's failed result instead of rejecting the
+    // whole collection and discarding the other endpoints' results.
+    const settled = await Promise.allSettled(endpoints.map(endpoint => requestOne(endpoint)));
+    return settled.map((outcome, i) =>
+      outcome.status === 'fulfilled'
+        ? outcome.value
+        : { endpoint: endpoints[i], ok: false, error: errorMessage(outcome.reason) },
     );
-    return results;
   }
 
   /**

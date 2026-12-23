@@ -32,9 +32,19 @@ test('the hook uses a valid resolved address before the socket peer', async () =
   assert.equal(req.ip, pseudonymizeIp('203.0.113.7'));
 });
 
-test('the hook falls back to the socket peer for an empty resolved address', async () => {
+test('the hook rejects an empty resolved address even when a socket peer exists', async () => {
   const hook = createIpPseudonymizationHook(createIpPseudonymizer(), () => {});
-  const req = { ip: '', socket: { remoteAddress: '198.51.100.9' } };
+  const req = { ip: '', socket: { remoteAddress: '198.51.100.9' }, span: {} };
+  const reply = replyRecorder();
+  await hook(req, reply);
+  assert.equal(reply.status, 400);
+  assert.equal(req.span.reason, 'client_address_unresolved');
+  assert.equal(req.ip, undefined);
+});
+
+test('the hook still falls back to the socket peer for an undefined address', async () => {
+  const hook = createIpPseudonymizationHook(createIpPseudonymizer(), () => {});
+  const req = { ip: undefined, socket: { remoteAddress: '198.51.100.9' } };
   await hook(req, replyRecorder());
   assert.equal(req.ip, pseudonymizeIp('198.51.100.9'));
 });
@@ -66,8 +76,8 @@ test('address-less requests no longer collide in a shared rate-limit bucket', as
   t.after(() => limiter.close());
 
   const hook = createIpPseudonymizationHook(createIpPseudonymizer(), () => {});
-  const reqA = { ip: '', socket: { remoteAddress: '203.0.113.7' } };
-  const reqB = { ip: '', socket: { remoteAddress: '198.51.100.9' } };
+  const reqA = { ip: undefined, socket: { remoteAddress: '203.0.113.7' } };
+  const reqB = { ip: undefined, socket: { remoteAddress: '198.51.100.9' } };
   await hook(reqA, replyRecorder());
   await hook(reqB, replyRecorder());
 

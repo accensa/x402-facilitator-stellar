@@ -26,7 +26,7 @@ import { buildCatalogStore } from './catalog/postgres.js';
 import { withSearchCache } from './catalog/cache.js';
 import { createWebhookDispatcher } from './webhooks/dispatcher.js';
 import { FailoverHealthChecker } from './failover-health.js';
-import { initTracing } from './tracing.js';
+import { initTracing, shutdownTracing } from './tracing.js';
 import { createApp, renderFullMetrics } from './app.js';
 import { buildSettlementStore } from './store/index.js';
 import { startReconciliationLoop } from './store/reconciliation.js';
@@ -50,7 +50,7 @@ const config = resolveConfig();
 // installRpcRetry so the undici instrumentation patches the npm `undici` client they
 // dial through, and before the http server starts so inbound span + traceparent
 // extraction are live for every request. No-op (returns null) when TRACING_ENABLED=false.
-const otel = initTracing();
+initTracing();
 // Must run BEFORE installRpcRetry: the retry wrapper composes on top of
 // whatever fetch is global when it installs. Innermost first — pooled sockets
 // and the per-origin breaker (#120) sit under connection-level retries and the
@@ -418,6 +418,11 @@ async function shutdown(signal) {
       // app drains, so shutdown leaves no timers alive behind it.
       stopFacilitator();
       await app.close();
+      // Flush the OTLP exporter after the request drain and before the process
+      // exits, so spans for the last settlements reach the collector (#909).
+      await shutdownTracing().catch(err => {
+        console.error(`Error shutting down tracing: ${err.message}`);
+      });
       await webhooks.stop().catch(() => {});
       await distributedLock?.quit().catch(() => {});
       await crdtStore?.close().catch(() => {});
@@ -431,8 +436,6 @@ async function shutdown(signal) {
       }
       await vaultDatabase?.stop();
       await app.close();
-
-      await otel?.shutdown().catch(() => {});
 
       await new Promise(resolve =>
         metricsServerRef ? metricsServerRef.close(resolve) : resolve(),

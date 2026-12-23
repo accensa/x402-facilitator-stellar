@@ -16,4 +16,8 @@ export const handlers = {
     return { done: true };
   },
   echoInput: async params => ({ result: params.input }),
+  exitSilently: () => {
+    process.exit(0);
+  },
+  readEnvironment: async params => ({ value: process.env[params.name] }),
 };

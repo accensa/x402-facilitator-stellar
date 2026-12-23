@@ -50,6 +50,19 @@ const DEFAULT_CLIENT_ID = 'x402-facilitator-stellar';
 const BACKOFF_MULTIPLIERS = [1, 5, 15, 60, 360, 1440];
 
 /**
+ * `errorCode` for a failed attempt whose thrown error carries no code of its own
+ * (#937). A thrown attempt means no response was received, so this is always a
+ * transport-level failure, never an HTTP status.
+ */
+export const TRANSPORT_ERROR_CODE = 'transport_error';
+
+/** The code of a thrown delivery error: undici puts it on `cause`, Node on the error. */
+function deliveryErrorCode(err) {
+  const code = err?.cause?.code ?? err?.code;
+  return typeof code === 'string' && code !== '' ? code : TRANSPORT_ERROR_CODE;
+}
+
+/**
  * Returns the jittered backoff (ms) to wait after `attempt` before the next
  * attempt. Jitter is ±25% so a recovering receiver isn't hammered by a
  * thundering herd of redeliveries all landing at the same instant.
@@ -57,8 +70,14 @@ const BACKOFF_MULTIPLIERS = [1, 5, 15, 60, 360, 1440];
  * @param {number} attempt - the attempt that just failed (1-based)
  * @param {number} baseBackoffMs - base unit (one minute by default)
  * @returns {number} milliseconds to sleep
+ * @throws {RangeError} when attempt is not a positive integer
  */
 export function backoffMsForAttempt(attempt, baseBackoffMs) {
+  if (!Number.isInteger(attempt) || attempt < 1) {
+    throw new RangeError(
+      `webhook attempt must be a positive integer, got ${typeof attempt === 'number' ? attempt : typeof attempt}`,
+    );
+  }
   const idx = attempt - 1;
   const lastIdx = BACKOFF_MULTIPLIERS.length - 1;
   const multiplier =
@@ -94,6 +113,13 @@ export function backoffMsForAttempt(attempt, baseBackoffMs) {
  * @param {number} [options.maxAttempts] - total attempts including the first
  * @param {number} [options.baseBackoffMs] - base backoff unit (one minute)
  * @param {(msg: string) => void} [options.warn]
+ * @returns {Promise<{delivered: boolean, status: number | null, errorCode?: string | null,
+ *   certificateRejected?: true}>} On success `{ delivered: true, status }`. On failure,
+ *   `status` is the last HTTP status received (null when no attempt got a response)
+ *   and `errorCode` says why the last attempt failed when it got no response: the
+ *   thrown error's code (`ECONNREFUSED`, `UND_ERR_SOCKET`, ...) or
+ *   `TRANSPORT_ERROR_CODE` when it had none; it is null when the last attempt was
+ *   answered with a 5xx, which `status` already reports (#937).
  */
 export async function deliverWebhook({
   url,
@@ -109,6 +135,7 @@ export async function deliverWebhook({
   const payload = preSerialized ?? JSON.stringify(body);
   let lastError;
   let lastStatus = null;
+  let lastErrorCode = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       const res = await fetchImpl(url, {
@@ -121,6 +148,7 @@ export async function deliverWebhook({
         ...(dispatcher ? { dispatcher } : {}),
       });
       lastStatus = res.status;
+      lastErrorCode = null;
       // A receiver that answers is done — even an error status means the
       // endpoint exists and got the message; retrying a 410 forever serves
       // nobody. Only transport-level failures and 5xx are retried.
@@ -128,6 +156,7 @@ export async function deliverWebhook({
       lastError = new Error(`webhook receiver returned ${res.status}`);
     } catch (err) {
       lastError = err;
+      lastErrorCode = deliveryErrorCode(err);
       // A certificate we cannot verify will not verify on the next attempt
       // either, so stop spending the budget and name the real cause.
       if (isCertificateRejection(err)) {
@@ -135,7 +164,12 @@ export async function deliverWebhook({
           `webhook delivery to ${url} failed TLS certificate verification: ` +
             `${err.cause?.code ?? err.code} — not retrying`,
         );
-        return { delivered: false, status: null, certificateRejected: true };
+        return {
+          delivered: false,
+          status: null,
+          errorCode: lastErrorCode,
+          certificateRejected: true,
+        };
       }
     }
     if (attempt < maxAttempts) {
@@ -144,7 +178,17 @@ export async function deliverWebhook({
     }
   }
   warn(`webhook delivery to ${url} failed after ${maxAttempts} attempts: ${lastError?.message}`);
-  return { delivered: false, status: lastStatus };
+  return { delivered: false, status: lastStatus, errorCode: lastErrorCode };
+}
+
+/**
+ * `last status ...` text for a failed delivery: the HTTP status when there was
+ * one, otherwise `transport error`, followed by the error code when it is known.
+ */
+function lastStatusText(res) {
+  if (res.status != null) return String(res.status);
+  const code = res.errorCode;
+  return code && code !== TRANSPORT_ERROR_CODE ? `transport error (${code})` : 'transport error';
 }
 
 /**
@@ -355,7 +399,7 @@ export async function createWebhookDispatcher({
         const res = await deliver(record);
         if (!res.delivered) {
           throw new Error(
-            `webhook delivery to ${record.url} failed after retries (last status ${res.status ?? 'transport error'})`,
+            `webhook delivery to ${record.url} failed after retries (last status ${lastStatusText(res)})`,
           );
         }
         return record;
@@ -467,7 +511,7 @@ export async function createWebhookDispatcher({
             dlq,
             source: 'kafka-consumer',
             record,
-            error: `webhook delivery to ${record.url} failed after ${maxAttempts} attempts (last status ${res.status ?? 'transport error'})`,
+            error: `webhook delivery to ${record.url} failed after ${maxAttempts} attempts (last status ${lastStatusText(res)})`,
             deliveryAttempts: maxAttempts,
             warn,
           });

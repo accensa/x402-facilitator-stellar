@@ -158,7 +158,7 @@ describe('JWT verifier and middleware (#966, #967)', () => {
     await assert.rejects(() => verifier.verifyToken(expired), /exp/i);
   });
 
-  test('createAuthMiddlewareWithJwt accepts JWT, falls back to API key and enforces scopes', async () => {
+  test('createAuthMiddlewareWithJwt accepts JWT, keeps API keys, rejects bad JWTs and enforces scopes', async () => {
     const audit = [];
     const config = {
       ...testConfig({ apiKeys: [`admin:${TEST_SECRET}`] }),
@@ -176,7 +176,8 @@ describe('JWT verifier and middleware (#966, #967)', () => {
     const req = { headers: { authorization: `Bearer ${token}` }, ip: '127.0.0.1', span: {} };
     await mw.requireApiKey(req, r);
     assert.equal(r.statusCode, 200);
-    assert.equal(req.keyId, 'SVC-1');
+    // JWT subject stays as issued; only the API-key path uppercases (#912).
+    assert.equal(req.keyId, 'svc-1');
     assert.deepEqual(req.scopes, ['pay']);
     assert.equal(req.jwtPayload.sub, 'svc-1');
 
@@ -201,8 +202,9 @@ describe('JWT verifier and middleware (#966, #967)', () => {
     await mw.requireApiKey(badReq, badReply);
     assert.equal(badReply.statusCode, 401);
     assert.equal(badReply.body.isValid, false);
+    assert.equal(badReply.body.reason, 'invalid_token');
     assert.equal(
-      audit.some(a => a.e === 'auth_failure' && a.f.reason === 'invalid_api_key'),
+      audit.some(a => a.e === 'auth_failure' && a.f.reason === 'invalid_token'),
       true,
     );
 
