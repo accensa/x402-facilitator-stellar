@@ -139,6 +139,15 @@ describe('JWT verifier and middleware (#966, #967)', () => {
     const scp = await sign({ scp: ['pay', 'read'] });
     assert.deepEqual((await verifier.verifyAndExtractScopes(scp)).scopes, ['pay', 'read']);
 
+    const scopeArray = await sign({ scope: ['read', 'pay'] });
+    assert.deepEqual((await verifier.verifyAndExtractScopes(scopeArray)).scopes, ['read', 'pay']);
+
+    const scpString = await sign({ scp: 'read pay' });
+    assert.deepEqual((await verifier.verifyAndExtractScopes(scpString)).scopes, ['read', 'pay']);
+
+    const bothClaims = await sign({ scope: 'read', scp: ['pay'] });
+    assert.deepEqual((await verifier.verifyAndExtractScopes(bothClaims)).scopes, ['pay']);
+
     const missingScope = await sign({ scope: 'read' });
     await assert.rejects(
       () => verifier.verifyAndExtractScopes(missingScope),

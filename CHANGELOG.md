@@ -61,6 +61,7 @@ pinned.
 - A readiness probe that was in flight during `invalidate()` no longer re-caches its snapshot (#945).
 
 - A JWT that lacks a required scope is now signalled with a typed `MissingScopeError`, and the auth hook branches on the class instead of on the start of the error message. An unrelated error whose message began with `missing_required_scope` was reported as `insufficient_scope`; it is now `invalid_token`. The response for a missing scope is unchanged (#911).
+- JWT scope extraction now accepts either arrays or space-separated strings in both `scp` and `scope` claims, retaining `scp` precedence when both are present (#1033).
 
 - `backoffMsForAttempt` now throws a `RangeError` for attempt 0 or any other non-positive-integer attempt instead of returning `NaN` (#926).
 - The CRDT rate-limit store now rejects a zero, negative or non-finite increment amount with a `RangeError` (#925).

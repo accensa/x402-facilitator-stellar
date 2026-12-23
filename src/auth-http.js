@@ -52,6 +52,12 @@ function hasNonEmptyClaim(value) {
   return false;
 }
 
+function parseScopes(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') return value.split(' ').filter(Boolean);
+  return null;
+}
+
 /**
  * Thrown when a verified token lacks a scope the verifier requires. Callers
  * branch on the class; the message is for logs only (#911).
@@ -122,13 +128,7 @@ export function createJwtVerifier(jwksUri, options = {}) {
 
   async function verifyAndExtractScopes(token) {
     const payload = await verifyToken(token);
-    const scopes = Array.isArray(payload.scp)
-      ? payload.scp
-      : Array.isArray(payload.scope)
-        ? payload.scope.split(' ')
-        : typeof payload.scope === 'string'
-          ? payload.scope.split(' ')
-          : [];
+    const scopes = parseScopes(payload.scp) ?? parseScopes(payload.scope) ?? [];
 
     for (const required of requiredScopes) {
       if (!scopes.includes(required)) {
