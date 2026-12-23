@@ -41,11 +41,29 @@ function validatePaymentShape(body) {
       'paymentRequirements must be an object',
     );
   }
-  if (typeof paymentRequirements.scheme !== 'string' || paymentRequirements.scheme === '') {
+  // Missing, empty, and wrong-type scheme get distinct messages (#946): a
+  // client debugging a rejected body needs to know whether it forgot the
+  // field, sent it blank, or sent the wrong type. The field and reason stay
+  // the same so existing branching on them is unaffected.
+  if (paymentRequirements.scheme === undefined) {
     return invalid(
       'paymentRequirements.scheme',
       'invalid_request',
-      'paymentRequirements.scheme must be a non-empty string',
+      'paymentRequirements.scheme is required',
+    );
+  }
+  if (typeof paymentRequirements.scheme !== 'string') {
+    return invalid(
+      'paymentRequirements.scheme',
+      'invalid_request',
+      'paymentRequirements.scheme must be a string',
+    );
+  }
+  if (paymentRequirements.scheme === '') {
+    return invalid(
+      'paymentRequirements.scheme',
+      'invalid_request',
+      'paymentRequirements.scheme must not be empty',
     );
   }
   if (typeof paymentRequirements.network !== 'string' || paymentRequirements.network === '') {
