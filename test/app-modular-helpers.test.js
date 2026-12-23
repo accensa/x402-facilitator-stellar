@@ -117,7 +117,7 @@ describe('src/auth.js', () => {
     assert.equal(res.reason, 'invalid_api_key');
   });
 
-  test('createAuthMiddleware sets req.keyId to uppercase on success', async () => {
+  test('createAuthMiddleware preserves the configured key ID on success', async () => {
     const auditLogs = [];
     const audit = (ev, data) => auditLogs.push({ ev, data });
     const { requireApiKey } = createAuthMiddleware({
@@ -131,7 +131,7 @@ describe('src/auth.js', () => {
     };
     const reply = {};
     await requireApiKey(req, reply);
-    assert.equal(req.keyId, 'ADMIN');
+    assert.equal(req.keyId, 'admin');
     assert.equal(req.span.keyId, 'admin');
     assert.equal(auditLogs.length, 0);
   });

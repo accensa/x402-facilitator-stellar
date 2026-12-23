@@ -240,3 +240,21 @@ describe('buildDecimalsSimulationTx and SEP-41 RPC caching (#874)', () => {
     assert.equal(rpcRequests.length, 1);
   });
 });
+
+test('native aliases share preloaded decimals without folding contract IDs', async () => {
+  const upper = 'C' + 'A'.repeat(55);
+  const mixed = 'Ca' + 'A'.repeat(54);
+  const assets = createAssetDecimalsCache({
+    preloaded: new Map([
+      ['xLm', 7],
+      [upper, 8],
+      [mixed, 9],
+    ]),
+    fetchDecimals: async () => assert.fail('unexpected cache miss'),
+  });
+  for (const alias of ['Xlm', 'xlM', 'Native', 'NATIVE', 'native']) {
+    assert.equal(await assets.getDecimals(alias), 7);
+  }
+  assert.equal(await assets.getDecimals(upper), 8);
+  assert.equal(await assets.getDecimals(mixed), 9);
+});
