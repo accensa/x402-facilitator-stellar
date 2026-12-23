@@ -65,7 +65,8 @@ function resolveExporterTimeout(env) {
 function parseHeaders(raw) {
   const out = {};
   if (!raw) return out;
-  for (const pair of raw.split(',')) {
+  // A comma separates headers only before an HTTP field name and '='.
+  for (const pair of raw.split(/,(?=\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+\s*=)/)) {
     const idx = pair.indexOf('=');
     if (idx > 0) out[pair.slice(0, idx).trim()] = pair.slice(idx + 1).trim();
   }

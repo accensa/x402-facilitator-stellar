@@ -119,8 +119,8 @@ function validateParams(p) {
       errors.push('callback must be "url:" followed by an absolute http(s) URL');
     }
   }
-  if (p.msg !== undefined && p.msg.length > MAX_MSG_LENGTH) {
-    errors.push(`msg must not exceed ${MAX_MSG_LENGTH} characters`);
+  if (p.msg !== undefined && Buffer.byteLength(String(p.msg), 'utf8') > MAX_MSG_LENGTH) {
+    errors.push(`msg must not exceed ${MAX_MSG_LENGTH} bytes`);
   }
   if (p.networkPassphrase !== undefined && p.networkPassphrase.trim() === '') {
     errors.push('network_passphrase must not be empty');

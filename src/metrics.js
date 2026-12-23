@@ -31,14 +31,19 @@ const FEE_BUCKETS = [
 function escapeLabelValue(value) {
   return String(value ?? '')
     .replace(/\\/g, '\\\\')
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t')
     .replace(/"/g, '\\"');
 }
 
 function labelKey(labels) {
-  return Object.keys(labels)
-    .sort()
-    .map(k => `${k}=${labels[k]}`)
-    .join(',');
+  // Serialize pairs so delimiters inside label values cannot change the key.
+  return JSON.stringify(
+    Object.keys(labels)
+      .sort()
+      .map(k => [k, String(labels[k] ?? '')]),
+  );
 }
 
 /** Renders a `{name="v",...}` block for the given label objects, sorted. */
