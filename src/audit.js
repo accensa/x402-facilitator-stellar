@@ -44,12 +44,17 @@ function redactDeep(value, inProgress = new Set()) {
   if (inProgress.has(value)) return '[circular]';
   inProgress.add(value);
   try {
-    if (Array.isArray(value)) {
-      return value.map(item => redactDeep(item, inProgress));
-    }
-    const out = {};
-    for (const [key, val] of Object.entries(value)) {
-      const redacted = SECRET_SHAPED.test(key) ? '[redacted]' : redactDeep(val, inProgress);
+    const out = Array.isArray(value) ? [] : {};
+    for (const key of Object.keys(value)) {
+      let redacted = '[redacted]';
+      if (!SECRET_SHAPED.test(key)) {
+        try {
+          redacted = redactDeep(value[key], inProgress);
+        } catch {
+          // An accessor can throw before recursion starts. Keep its siblings.
+          redacted = '[unreadable]';
+        }
+      }
       Object.defineProperty(out, key, {
         value: redacted,
         enumerable: true,
@@ -58,6 +63,9 @@ function redactDeep(value, inProgress = new Set()) {
       });
     }
     return out;
+  } catch {
+    // A proxy may reject enumeration itself. Never log the thrown value.
+    return '[unreadable]';
   } finally {
     inProgress.delete(value);
   }

@@ -65,14 +65,14 @@ describe('createAuthMiddleware (#969)', () => {
     const audit = [];
     const mw = createAuthMiddleware({
       config: {
-        apiKeys: [{ id: 'admin', hash: createHash('sha256').update(TEST_SECRET).digest() }],
+        apiKeys: [{ id: 'svc-Prod', hash: createHash('sha256').update(TEST_SECRET).digest() }],
       },
       audit: (e, f) => audit.push({ e, f }),
     });
     const authed = { headers: { authorization: `Bearer ${TEST_SECRET}` }, span: {} };
     await mw.requireApiKey(authed, reply());
-    assert.equal(authed.keyId, 'ADMIN');
-    assert.equal(authed.span.keyId, 'admin');
+    assert.equal(authed.keyId, 'svc-Prod');
+    assert.equal(authed.span.keyId, 'svc-Prod');
   });
   test('rejects missing/invalid keys with WWW-Authenticate and audits failure', async () => {
     const audit = [];

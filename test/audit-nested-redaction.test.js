@@ -154,3 +154,29 @@ describe('nested redaction (#760)', () => {
     assert.equal(record.nested.amount, 1234.5);
   });
 });
+
+test('throwing proxies and getters leave sibling audit fields intact', () => {
+  const { audit, records } = captureAudit();
+  const fail = () => {
+    throw new Error('private diagnostic');
+  };
+  const proxy = new Proxy({}, { ownKeys: fail });
+  const details = {
+    before: 1,
+    get broken() {
+      return fail();
+    },
+    get clientSecret() {
+      return fail();
+    },
+    after: 2,
+  };
+  audit('test', { items: [proxy, details, proxy], result: 'kept' });
+  const [record] = records();
+  assert.equal(record.result, 'kept');
+  assert.deepEqual(record.items, [
+    '[unreadable]',
+    { before: 1, broken: '[unreadable]', clientSecret: '[redacted]', after: 2 },
+    '[unreadable]',
+  ]);
+});

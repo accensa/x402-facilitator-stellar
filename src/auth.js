@@ -6,7 +6,7 @@
  *   2. `Authorization: <secret>` (raw secret without scheme prefix)
  *
  * Comparisons use constant-time matching over SHA-256 digests. Key IDs are
- * normalized to uppercase and attached to req.keyId.
+ * attached to req.keyId with their configured spelling.
  *
  * A key that *matches* can still be refused, for two reasons that are checked
  * per request rather than at boot (#207): it has been revoked, or it has
@@ -95,7 +95,7 @@ export function createAuthMiddleware({ config, audit }) {
     }
 
     if (req.span) req.span.keyId = result.keyId;
-    req.keyId = result.keyId.toUpperCase();
+    req.keyId = result.keyId;
   }
 
   async function requireApiKeyStrict(req, reply) {

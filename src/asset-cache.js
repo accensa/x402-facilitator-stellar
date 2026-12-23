@@ -76,7 +76,7 @@ export function createAssetDecimalsCache({
 
   function normalizeAssetId(asset) {
     // Native XLM is represented as 'native' in Stellar
-    if (asset === 'native' || asset === 'XLM' || asset === 'xlm') return 'native';
+    if (typeof asset === 'string' && /^(?:native|xlm)$/i.test(asset)) return 'native';
     // Contract IDs are case-sensitive, keep as-is
     return asset;
   }

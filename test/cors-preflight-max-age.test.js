@@ -35,19 +35,19 @@ describe('Preflight Max-Age', () => {
   });
 
   test('invalid preflightMaxAgeSeconds value is clamped, never emitted as NaN', () => {
-    // Invalid: negative number
+    // Negative overrides disable caching
     let result = resolvePreflightMaxAge(
       { preflightMaxAgeSeconds: { authenticated: -1, public: 600 } },
       'authenticated',
     );
-    assert.strictEqual(result, 300, 'negative value should fall back to default');
+    assert.strictEqual(result, 0, 'negative value should clamp to zero');
 
-    // Invalid: zero
+    // Explicit zero
     result = resolvePreflightMaxAge(
       { preflightMaxAgeSeconds: { authenticated: 0, public: 600 } },
       'authenticated',
     );
-    assert.strictEqual(result, 300, 'zero value should fall back to default');
+    assert.strictEqual(result, 0, 'zero disables caching');
 
     // Invalid: NaN
     result = resolvePreflightMaxAge(

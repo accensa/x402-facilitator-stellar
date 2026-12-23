@@ -234,10 +234,8 @@ const DEFAULT_PREFLIGHT_MAX_AGE = {
  * Resolves the preflight max-age for a route class (#678).
  *
  * An operator may override either class through
- * `corsConfig.preflightMaxAgeSeconds`. Only a finite, positive number is
- * honoured: zero, a negative number, `NaN` or a non-number falls back to the
- * class default, so a misconfiguration can never emit `Access-Control-Max-Age:
- * NaN` or a header a browser would treat as unbounded.
+ * `corsConfig.preflightMaxAgeSeconds`. Finite overrides are clamped at zero.
+ * Missing and non-finite values fall back to the class default.
  *
  * @param {object} [corsConfig={}]
  * @param {{authenticated?: number, public?: number}} [corsConfig.preflightMaxAgeSeconds]
@@ -248,12 +246,8 @@ export function resolvePreflightMaxAge(corsConfig = {}, policy) {
   const overrides = corsConfig.preflightMaxAgeSeconds;
   if (overrides && typeof overrides === 'object') {
     const policySpecific = overrides[policy];
-    if (
-      typeof policySpecific === 'number' &&
-      Number.isFinite(policySpecific) &&
-      policySpecific > 0
-    ) {
-      return policySpecific;
+    if (Number.isFinite(policySpecific)) {
+      return Math.max(0, policySpecific);
     }
   }
   return DEFAULT_PREFLIGHT_MAX_AGE[policy] ?? DEFAULT_PREFLIGHT_MAX_AGE.public;
